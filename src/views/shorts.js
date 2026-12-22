@@ -328,6 +328,7 @@ export function shortEditPage({
   short,
   publications = [],
   platforms = [],
+  toChannels = false,
   videoUrl = null,
   editVideoUrl = null
 }) {
@@ -382,7 +383,11 @@ export function shortEditPage({
       published
         ? `Ролик вышел ${escapeHtml(formatDate(short.publishedAt))} — он в разделе и открыт всем.
            Возврат в черновик убирает его у зрителей; дата выхода сохраняется.`
-        : 'Пока черновик: в разделе и по прямой ссылке его видите только вы. Даже файл закрыт.'
+        : `Пока черновик: в разделе и по прямой ссылке его видите только вы. Даже файл закрыт.${
+            toChannels
+              ? ' Ролик собрал агент: публикация сразу отправит его и в подключённые каналы, итог пришлёт бот.'
+              : ''
+          }`
     }
   </p>
   <p class="form-row">
@@ -390,7 +395,7 @@ export function shortEditPage({
     <button class="${published ? 'button' : 'button-brand'}" type="button"
       data-short-publish="${escapeHtml(short.slug)}" value="${published ? 'no' : 'yes'}"
       ${short.assetId ? '' : 'disabled title="Сначала загрузите файл"'}>
-      ${published ? 'Вернуть в черновик' : 'Опубликовать'}
+      ${published ? 'Вернуть в черновик' : toChannels ? 'Опубликовать и отправить в каналы' : 'Опубликовать'}
     </button>
   </p>
 </section>

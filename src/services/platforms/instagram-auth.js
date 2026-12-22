@@ -64,7 +64,9 @@ async function readAnswer(response, secret, what) {
     throw new Error(`Instagram отказал (${response.status}) на ${what}: ${hideSecret(text, secret)}`);
   }
   try {
-    return JSON.parse(text);
+    // Номера аккаунтов длиннее, чем JavaScript держит без потерь: разобранный
+    // числом, такой номер молча меняет последние цифры. Берём его строкой.
+    return JSON.parse(text.replace(/("(?:user_)?id"\s*:\s*)(\d+)/g, '$1"$2"'));
   } catch {
     throw new Error(`Instagram ответил на ${what} не разбираемым текстом: ${text.slice(0, 200)}`);
   }
@@ -73,7 +75,7 @@ async function readAnswer(response, secret, what) {
 /**
  * Меняет код с экрана согласия на долгий токен.
  *
- * Двумя запросами, и оба обязательны: первый выдаёт токен на час, второй меняет
+ * Двумя запросами (третий узнаёт номер аккаунта), и оба обязательны: первый выдаёт токен на час, второй меняет
  * его на шестидесятидневный. Остановись мы на первом — подключение выглядело бы
  * удачным и переставало работать через час.
  */
@@ -100,11 +102,23 @@ export async function exchangeInstagramCode(app, code, fetchImpl = fetch) {
   url.searchParams.set('access_token', short.access_token);
   const long = await readAnswer(await fetchImpl(url), app.clientSecret, 'продление токена');
 
+  // Номер для выкладки спрашиваем отдельно. В обмене кода площадка тоже отдаёт
+  // user_id, но это номер человека внутри приложения, а не номер аккаунта.
+  const meUrl = new URL(`${GRAPH_URL}/me`);
+  meUrl.searchParams.set('fields', 'user_id');
+  meUrl.searchParams.set('access_token', long.access_token);
+  const me = await readAnswer(await fetchImpl(meUrl), long.access_token, 'номер аккаунта');
+  // В документации ответ обёрнут в data, на деле бывает и без обёртки.
+  const userId = me.data?.[0]?.user_id ?? me.user_id;
+  // Без номера не выйдет ни одна выкладка — лучше отказать сейчас, чем
+  // показать «подключено» и падать на каждом ролике.
+  if (!userId) throw new Error('Instagram не дал номер аккаунта — подключите его ещё раз');
+
   return {
     token: long.access_token,
-    // Номер аккаунта нужен каждому запросу выкладки, а отдаётся он только здесь.
+    // Номер аккаунта нужен каждому запросу выкладки.
     // Хранится вместо refresh-токена: у Instagram его нет.
-    userId: String(short.user_id ?? ''),
+    userId: String(userId),
     expiresAt: new Date(Date.now() + Number(long.expires_in ?? 0) * 1000)
   };
 }

@@ -55,8 +55,13 @@ test('код меняется на ДОЛГИЙ токен, а не на час�
   const seen = [];
   const fetchStub = async (url) => {
     seen.push(String(url).split('?')[0]);
-    return String(url).includes('api.instagram.com')
-      ? { ok: true, text: async () => JSON.stringify({ access_token: 'short', user_id: 777 }) }
+    if (String(url).includes('api.instagram.com')) {
+      return { ok: true, text: async () => JSON.stringify({ access_token: 'short', user_id: 111 }) };
+    }
+    // Номер — числом и длиннее, чем JavaScript держит без потерь: JSON.parse
+    // молча испортил бы последние цифры, и выкладка шла бы в чужой номер.
+    return String(url).includes('/me?')
+      ? { ok: true, text: async () => '{"user_id": 38366335949648749, "id": "111"}' }
       : {
           ok: true,
           text: async () => JSON.stringify({ access_token: 'long', expires_in: 5184000 })
@@ -66,11 +71,24 @@ test('код меняется на ДОЛГИЙ токен, а не на час�
   const access = await exchangeInstagramCode(app, 'code-1', fetchStub);
   assert.deepEqual(seen, [
     'https://api.instagram.com/oauth/access_token',
-    'https://graph.instagram.com/access_token'
+    'https://graph.instagram.com/access_token',
+    'https://graph.instagram.com/me'
   ]);
   assert.equal(access.token, 'long');
-  assert.equal(access.userId, '777');
+  // Номер из /me, а не из обмена кода: тот — номер внутри приложения, и
+  // выкладку по нему площадка не принимает.
+  assert.equal(access.userId, '38366335949648749');
   assert.ok(access.expiresAt.getTime() > Date.now() + 50 * 24 * 3600_000);
+});
+
+test('номер аккаунта читается и из обёртки data, а без номера подключение не проходит', async () => {
+  const exchange = (me) =>
+    exchangeInstagramCode(app, 'code-1', async (url) => ({
+      ok: true,
+      text: async () => (String(url).includes('/me?') ? me : '{"access_token":"t","expires_in":5184000}')
+    }));
+  assert.equal((await exchange('{"data":[{"user_id":"17841400000000001"}]}')).userId, '17841400000000001');
+  await assert.rejects(exchange('{}'), /номер аккаунта/);
 });
 
 test('секрет приложения не попадает в текст отказа', async () => {

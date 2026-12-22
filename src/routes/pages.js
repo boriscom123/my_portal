@@ -11,7 +11,7 @@ import { lessonsPage } from '../views/lessons-page.js';
 import { lessonNewPage } from '../views/lesson-new.js';
 import { settingsPage } from '../views/settings.js';
 import { readSettings } from '../lib/settings.js';
-import { loadAgentSettings, AGENT_VOICES } from '../services/shorts-agent.js';
+import { loadAgentSettings, AGENT_VOICES, getDraft, OPEN_STATES } from '../services/shorts-agent.js';
 import { adminChatId } from '../services/agent-bot.js';
 import { newsListPage, newsPage, newsEditPage } from '../views/news.js';
 import { listNews, getNewsBySlug } from '../services/news.js';
@@ -581,6 +581,9 @@ export function pageRoutes(config, pool) {
           ? mediaLink(config, short.sourceAssetId ?? short.assetId, 3 * 3600)
           : null,
         publications: await shortPublications(pool, short.id),
+        // Черновик агента, который ещё ждёт решения: публикация отправит его и
+        // в каналы, и автор должен знать об этом до нажатия.
+        toChannels: OPEN_STATES.includes((await getDraft(pool, short.id))?.state),
         // Каналы плюс Instagram: у него не канал, а подключённый аккаунт, и
         // спрашивать о нём надо иначе.
         platforms: [

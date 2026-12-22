@@ -10,11 +10,8 @@
 // мог нажать «Надиктую сам», передумать и нажать «Выложить» как есть.
 // Вызывается из src/routes/telegram-bot.js.
 import { parseButton, isAdmin, answerButton, tellAdmin, closeDraftMessage, draftCaption, ACTIONS } from './agent-bot.js';
-import { getDraft, moveDraft, draftWaitingFor } from './shorts-agent.js';
+import { getDraft, moveDraft, draftWaitingFor, OPEN_STATES } from './shorts-agent.js';
 import { addJob, JOBS } from '../queue.js';
-
-// Из каких состояний кнопки действуют: всё, где черновик ещё ждёт решения.
-const OPEN = ['awaiting', 'voice_wait', 'film_wait', 'redo_wait'];
 
 // Сколько Telegram отдаёт боту через облачный Bot API. Больше — только через
 // свой сервер Bot API (TELEGRAM_API_URL), у него предела почти нет.
@@ -46,14 +43,14 @@ async function onButton(config, pool, queue, query, fetchImpl) {
   if (!draft) return closed().then(() => true);
 
   if (button.action === ACTIONS.publish) {
-    if (!(await moveDraft(pool, draft.shortId, { from: OPEN, to: 'published' }))) return closed().then(() => true);
+    if (!(await moveDraft(pool, draft.shortId, { from: OPEN_STATES, to: 'published' }))) return closed().then(() => true);
     await addJob(queue, JOBS.agentPublish, { shortId: draft.shortId });
     await answerButton(config, query.id, 'Выкладываю', fetchImpl);
     return true;
   }
 
   if (button.action === ACTIONS.reject) {
-    if (!(await moveDraft(pool, draft.shortId, { from: OPEN, to: 'rejected' }))) return closed().then(() => true);
+    if (!(await moveDraft(pool, draft.shortId, { from: OPEN_STATES, to: 'rejected' }))) return closed().then(() => true);
     await closeDraftMessage(
       config,
       {
@@ -68,7 +65,7 @@ async function onButton(config, pool, queue, query, fetchImpl) {
   }
 
   if (button.action === ACTIONS.voice) {
-    if (!(await moveDraft(pool, draft.shortId, { from: OPEN, to: 'voice_wait' }))) return closed().then(() => true);
+    if (!(await moveDraft(pool, draft.shortId, { from: OPEN_STATES, to: 'voice_wait' }))) return closed().then(() => true);
     await answerButton(config, query.id, '', fetchImpl);
     await tellAdmin(
       config,
@@ -79,7 +76,7 @@ async function onButton(config, pool, queue, query, fetchImpl) {
   }
 
   if (button.action === ACTIONS.film) {
-    if (!(await moveDraft(pool, draft.shortId, { from: OPEN, to: 'film_wait' }))) return closed().then(() => true);
+    if (!(await moveDraft(pool, draft.shortId, { from: OPEN_STATES, to: 'film_wait' }))) return closed().then(() => true);
     await answerButton(config, query.id, '', fetchImpl);
     await tellAdmin(
       config,
@@ -92,7 +89,7 @@ async function onButton(config, pool, queue, query, fetchImpl) {
   }
 
   if (button.action === ACTIONS.redo) {
-    if (!(await moveDraft(pool, draft.shortId, { from: OPEN, to: 'redo_wait' }))) return closed().then(() => true);
+    if (!(await moveDraft(pool, draft.shortId, { from: OPEN_STATES, to: 'redo_wait' }))) return closed().then(() => true);
     await answerButton(config, query.id, '', fetchImpl);
     await tellAdmin(
       config,

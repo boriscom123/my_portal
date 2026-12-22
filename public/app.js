@@ -1053,7 +1053,13 @@ function initPage() {
         { method: 'POST', body: JSON.stringify({ publish }) }
       );
       if (!answer) return;
-      toast(publish ? 'Ролик опубликован.' : 'Ролик вернулся в черновики.');
+      toast(
+        answer.toChannels
+          ? 'Ролик опубликован и едет в каналы — итог пришлёт бот.'
+          : publish
+            ? 'Ролик опубликован.'
+            : 'Ролик вернулся в черновики.'
+      );
       setTimeout(() => location.reload(), 900);
     } catch (error) {
       toast(`Не получилось: ${error.message}`, true);

@@ -53,7 +53,7 @@ import {
 import { createTexts } from '../services/texts.js';
 import { collectAnnouncements, forgetAnnouncements } from '../services/announcements.js';
 import { listSources, addSource, removeSource, toggleSource } from '../services/news-sources.js';
-import { saveAgentSettings } from '../services/shorts-agent.js';
+import { saveAgentSettings, moveDraft, OPEN_STATES } from '../services/shorts-agent.js';
 import { youtubeAccessToken } from '../services/platforms/youtube-auth.js';
 import { instagramAccess } from '../services/platforms/instagram-auth.js';
 import { youtubeApp, channelApp } from '../services/platform-apps.js';
@@ -485,7 +485,21 @@ export function adminRoutes(config, pool, fetchImpl = fetch) {
       await publishShort(pool, req.params.slug, false);
       throw new PublicError('У ролика нет файла — сначала загрузите его', 400);
     }
-    res.json({ slug: short.slug, status: short.status, publishedAt: short.publishedAt });
+    // Ролик агента уходит и в каналы — тем же путём, что по «Выложить» в боте.
+    // Переход черновика срабатывает один раз: вернуть ролик в черновики и
+    // опубликовать снова не значит прислать подписчикам второй такой же пост.
+    const queue = req.app.locals.queue;
+    const toChannels =
+      short.status === 'published' &&
+      Boolean(queue) &&
+      (await moveDraft(pool, short.id, { from: OPEN_STATES, to: 'published' }));
+    if (toChannels) await addJob(queue, JOBS.agentPublish, { shortId: short.id });
+    res.json({
+      slug: short.slug,
+      status: short.status,
+      publishedAt: short.publishedAt,
+      toChannels
+    });
   });
 
   for (const [platform, job] of [
