@@ -1043,6 +1043,44 @@ function initPage() {
     }
   });
 
+  // Покупка: портал создаёт платёж и отправляет на страницу ЮKassa.
+  const buyForm = document.querySelector('[data-shop-buy]');
+  buyForm?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const button = buyForm.querySelector('button');
+    button.disabled = true;
+    try {
+      const answer = await request(`/api/shop/${buyForm.dataset.shopBuy}/buy`, {
+        method: 'POST',
+        body: JSON.stringify({
+          email: buyForm.elements.email.value,
+          agreed: buyForm.elements.agreed.checked
+        })
+      });
+      if (answer?.url) location.assign(answer.url);
+      else button.disabled = false;
+    } catch (error) {
+      toast(error.message, true);
+      button.disabled = false;
+    }
+  });
+
+  for (const button of document.querySelectorAll('[data-shop-state]')) {
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        const answer = await request(`/api/shop/${button.value}/state`, {
+          method: 'POST',
+          body: JSON.stringify({ status: button.dataset.shopState })
+        });
+        if (answer) location.reload();
+      } catch (error) {
+        toast(error.message, true);
+        button.disabled = false;
+      }
+    });
+  }
+
   const shortPublish = document.querySelector('[data-short-publish]');
   shortPublish?.addEventListener('click', async () => {
     const publish = shortPublish.value === 'yes';

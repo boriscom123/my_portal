@@ -88,6 +88,10 @@ ${
     <a href="/news">Новости</a>
     <a href="/lessons">Уроки</a>
     <a href="/shorts">Ролики</a>
+    ${
+      // До открытия витрины пункт видит только автор: посетителю он вёл бы в «Не найдено».
+      config.shop?.open || user?.role === 'admin' ? '<a href="/shop">Витрина</a>' : ''
+    }
     <a href="/settings">Настройки</a>
     ${
       user
@@ -139,6 +143,7 @@ ${
     <a href="/feedback">Обратная связь</a>
     <a href="/privacy">Конфиденциальность</a>
     <a href="/terms">Условия</a>
+    ${config.shop?.open && config.shop.seller?.name ? '<a href="/offer">Оферта и реквизиты</a>' : ''}
   </span>
 </footer>
 <script src="${assetUrl('/app.js')}" type="module"></script>

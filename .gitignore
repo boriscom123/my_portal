@@ -28,3 +28,6 @@ npm-debug.log*
 # репозитории они бесполезны (см. ClaudeService/scripts/projects.sh).
 /scripts/tg-ask.sh
 /scripts/tg-send.sh
+
+# Товары витрины: платные материалы в открытый репозиторий не попадают
+/products/

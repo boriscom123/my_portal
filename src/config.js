@@ -167,6 +167,30 @@ export function loadConfig(env = process.env) {
       // получаса счёта.
       chunkMinutes: Number(env.WHISPER_CHUNK_MINUTES ?? 30)
     },
+    // Витрина. Каталог товаров — вне репозитория: он открытый, а материалы
+    // платные. Реквизиты продавца — тоже отсюда: их место на сайте, не в git.
+    shop: {
+      dir: env.SHOP_DIR ?? '/app/products',
+      open: false,
+      seller: {
+        name: env.SELLER_NAME ?? '',
+        inn: env.SELLER_INN ?? '',
+        ogrnip: env.SELLER_OGRNIP ?? '',
+        phone: env.SELLER_PHONE ?? '',
+        email: env.SELLER_EMAIL ?? '',
+        address: env.SELLER_ADDRESS ?? ''
+      }
+    },
+    // ЮKassa. live ставится руками вместе с рабочими ключами: пока его нет,
+    // продажу посетителям открыть нельзя.
+    yookassa: {
+      shopId: env.YOOKASSA_SHOP_ID ?? '',
+      secretKey: env.YOOKASSA_SECRET_KEY ?? '',
+      live: env.YOOKASSA_LIVE === '1',
+      // 1 — «без НДС». Зависит от налогового режима продавца.
+      vatCode: Number(env.YOOKASSA_VAT_CODE ?? 1),
+      paymentSubject: env.YOOKASSA_PAYMENT_SUBJECT ?? 'intellectual_activity'
+    },
     media: {
       dir: env.MEDIA_DIR ?? '/app/media',
       ttlHours: Number(env.MEDIA_TTL_HOURS ?? DEFAULT_MEDIA_TTL_HOURS)

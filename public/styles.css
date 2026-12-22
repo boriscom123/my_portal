@@ -2324,3 +2324,51 @@ label[for='cover-file'] {
   white-space: nowrap;
   color: var(--fg);
 }
+
+/* --- Витрина ------------------------------------------------------------- */
+
+.shop-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 16px;
+}
+.shop-card h2 {
+  margin-top: 0;
+}
+.shop-price {
+  font-size: 1.5rem;
+  font-weight: 500;
+}
+.shop-agree {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-block: 14px;
+}
+.shop-states {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+/* Длинные команды листаются внутри своего блока, а не растягивают страницу. */
+.material pre {
+  overflow-x: auto;
+  padding: 14px;
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.material table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+.material td,
+.material th {
+  padding: 8px;
+  border: 1px solid var(--surface-2);
+  text-align: left;
+  vertical-align: top;
+}
+.material :not(pre) > code {
+  overflow-wrap: anywhere;
+}

@@ -1,0 +1,192 @@
+// Витрина: кто что видит, кому открыт материал и когда деньги считаются деньгами.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createApp, finalize } from '../src/app.js';
+import { loadConfig } from '../src/config.js';
+import { signSession } from '../src/lib/jwt.js';
+import { withServer } from './helpers/http.js';
+import { withTestDb, skipWithoutDb } from './helpers/db.js';
+
+const SECRET = 'x'.repeat(32);
+const SELLER = { name: 'ИП Тестовый', inn: '1', ogrnip: '2', phone: '3', email: 's@x.ru', address: 'Город' };
+
+function makeConfig(dir, { live = true, seller = SELLER } = {}) {
+  const config = loadConfig({
+    PUBLIC_BASE_URL: 'https://portal.example', DB_HOST: 'x', DB_NAME: 'x', DB_USER: 'x', DB_PASS: 'x',
+    JWT_SECRET: SECRET, TOKEN_ENCRYPTION_KEY: 'a'.repeat(64), REDIS_URL: 'redis://redis:6379',
+    SHOP_DIR: dir, YOOKASSA_SHOP_ID: 'shop', YOOKASSA_SECRET_KEY: 'key', YOOKASSA_LIVE: live ? '1' : ''
+  });
+  config.shop.seller = seller;
+  return config;
+}
+
+/** Поддельная ЮKassa: помнит платежи, а их состояние меняет тест. */
+function fakeKassa({ testMode = false } = {}) {
+  const payments = new Map();
+  const requests = [];
+  const fetchImpl = async (url, options = {}) => {
+    if (options.method === 'POST') {
+      const body = JSON.parse(options.body);
+      requests.push({ body, headers: options.headers });
+      const id = `pay-${payments.size + 1}`;
+      payments.set(id, {
+        id, status: 'pending', test: testMode, amount: body.amount, metadata: body.metadata,
+        confirmation: { confirmation_url: `https://kassa.example/${id}` }
+      });
+      return Response.json(payments.get(id));
+    }
+    return Response.json(payments.get(decodeURIComponent(url.split('/').pop())));
+  };
+  return { payments, requests, fetchImpl };
+}
+
+async function withShop(options, run) {
+  const dir = await mkdtemp(path.join(tmpdir(), 'shop-'));
+  const put = async (slug, price) => {
+    await mkdir(path.join(dir, slug, 'files'), { recursive: true });
+    await writeFile(path.join(dir, slug, 'product.json'), JSON.stringify({
+      title: `Товар ${slug}`, summary: 'О чём', price, files: [{ name: 'kit.txt', title: 'Комплект' }]
+    }));
+    await writeFile(path.join(dir, slug, 'content.html'), '<p>СЕКРЕТНЫЙ ТЕКСТ</p>');
+    await writeFile(path.join(dir, slug, 'files', 'kit.txt'), 'файл');
+  };
+  await put('guide', 990);
+  await put('checklist', 0);
+  try {
+    await withTestDb(async (pool) => {
+      const kassa = fakeKassa(options);
+      const config = makeConfig(dir, options);
+      const person = async (role) => {
+        const { rows } = await pool.query(
+          'INSERT INTO users (display_name, role) VALUES ($1, $1) RETURNING id', [role]);
+        return `portal_session=${signSession({ userId: Number(rows[0].id), role }, SECRET)}`;
+      };
+      const admin = await person('admin');
+      const buyer = await person('user');
+      const app = finalize(createApp({ config, pool, fetchImpl: kassa.fetchImpl }));
+      await withServer(app, async (base) => {
+        const get = (url, cookie = '') => fetch(base + url, { headers: { Cookie: cookie, Accept: 'text/html' } });
+        const post = (url, body, cookie = '') => fetch(base + url, {
+          method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+        });
+        const state = (slug, status) => post(`/api/shop/${slug}/state`, { status }, admin);
+        const buy = (cookie, extra = {}) =>
+          post('/api/shop/guide/buy', { email: 'b@x.ru', agreed: true, ...extra }, cookie);
+        const notice = (id) => post('/api/shop/yookassa', { event: 'payment.succeeded', object: { id, status: 'succeeded' } });
+        await run({ pool, kassa, get, post, state, buy, notice, admin, buyer, person });
+      });
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test('пока витрина закрыта, посетитель о ней не знает', skipWithoutDb, async () => {
+  await withShop({}, async ({ get, post, buyer, admin }) => {
+    for (const url of ['/shop', '/shop/guide', '/shop/guide/read', '/shop/checklist/read', '/offer']) {
+      assert.equal((await get(url)).status, 404, url);
+      assert.equal((await get(url, buyer)).status, 404, url);
+      assert.equal((await get(url, admin)).status, 200, url);
+    }
+    assert.doesNotMatch(await (await get('/')).text(), /href="\/shop"/);
+    assert.equal((await post('/api/shop/guide/state', { status: 'soon' }, buyer)).status, 403);
+  });
+});
+
+test('«скоро»: страница видна, а купить и прочитать нельзя', skipWithoutDb, async () => {
+  await withShop({}, async ({ get, state, buy, buyer, kassa }) => {
+    assert.equal((await state('guide', 'soon')).status, 200);
+    const page = await (await get('/shop/guide', buyer)).text();
+    assert.match(page, /Оплата скоро откроется/);
+    assert.doesNotMatch(page, /СЕКРЕТНЫЙ/);
+    assert.match(await (await get('/')).text(), /href="\/shop"/);
+    assert.match(await (await get('/offer')).text(), /ИП Тестовый/);
+    assert.equal((await get('/shop/guide/read', buyer)).status, 403);
+    assert.equal((await buy(buyer)).status, 409);
+    assert.equal(kassa.requests.length, 0);
+  });
+});
+
+test('покупка: доступ открывает только подтверждённая ЮKassa оплата', skipWithoutDb, async () => {
+  await withShop({}, async ({ get, state, buy, notice, buyer, person, kassa, pool }) => {
+    assert.equal((await state('guide', 'on_sale')).status, 200);
+    assert.equal((await buy('')).status, 401);
+    assert.equal((await buy(buyer, { agreed: false })).status, 400);
+    assert.equal((await buy(buyer, { email: 'не почта' })).status, 400);
+    const answer = await (await buy(buyer)).json();
+    assert.equal(answer.url, 'https://kassa.example/pay-1');
+    const sent = kassa.requests[0];
+    assert.deepEqual(sent.body.amount, { value: '990.00', currency: 'RUB' });
+    assert.equal(sent.body.receipt.customer.email, 'b@x.ru');
+    assert.equal(sent.headers['Idempotence-Key'], sent.body.metadata.purchase_id);
+
+    // Поддельное «оплачено»: у самой ЮKassa платёж ещё ждёт.
+    assert.equal((await notice('pay-1')).status, 200);
+    assert.equal((await get('/shop/guide/read', buyer)).status, 403);
+
+    kassa.payments.get('pay-1').status = 'succeeded';
+    // Чужая сумма доступа не открывает.
+    kassa.payments.get('pay-1').amount = { value: '1.00', currency: 'RUB' };
+    await notice('pay-1');
+    assert.equal((await get('/shop/guide/read', buyer)).status, 403);
+
+    kassa.payments.get('pay-1').amount = { value: '990.00', currency: 'RUB' };
+    await notice('pay-1');
+    assert.match(await (await get('/shop/guide/read', buyer)).text(), /СЕКРЕТНЫЙ ТЕКСТ/);
+    assert.equal(await (await get('/shop/guide/file/kit.txt', buyer)).text(), 'файл');
+    assert.equal((await get('/shop/guide/file/..%2Fcontent.html', buyer)).status, 404);
+    assert.equal((await buy(buyer)).status, 409, 'вторая покупка не нужна');
+    const stranger = await person('user');
+    assert.equal((await get('/shop/guide/read', stranger)).status, 403);
+    assert.equal((await get('/shop/guide/file/kit.txt')).status, 403);
+
+    // Купленное остаётся и после снятия с витрины.
+    await state('guide', 'hidden');
+    assert.equal((await get('/shop/guide/read', buyer)).status, 200);
+    assert.equal((await get('/shop/guide', stranger)).status, 404);
+
+    // Полный возврат закрывает доступ.
+    kassa.payments.get('pay-1').refunded_amount = { value: '990.00', currency: 'RUB' };
+    await notice('pay-1');
+    assert.equal((await get('/shop/guide/read', buyer)).status, 404);
+    const { rows } = await pool.query('SELECT status FROM purchases');
+    assert.deepEqual(rows.map((r) => r.status), ['refunded']);
+  });
+});
+
+test('возврат со страницы оплаты открывает материал без уведомления', skipWithoutDb, async () => {
+  await withShop({}, async ({ get, state, buy, buyer, person, kassa }) => {
+    await state('guide', 'on_sale');
+    await buy(buyer);
+    kassa.payments.get('pay-1').status = 'succeeded';
+    const url = `/shop/guide?purchase=${kassa.requests[0].body.metadata.purchase_id}`;
+    assert.doesNotMatch(await (await get(url, await person('user'))).text(), /Оплата прошла/);
+    assert.match(await (await get(url, buyer)).text(), /Оплата прошла[\s\S]*Открыть материал/);
+  });
+});
+
+test('тестовые ключи и пустые реквизиты продажу не открывают', skipWithoutDb, async () => {
+  await withShop({ live: false, testMode: true }, async ({ state, buy, admin, buyer, get, kassa }) => {
+    assert.equal((await state('guide', 'on_sale')).status, 409);
+    // Автор проходит покупку целиком до открытия.
+    assert.equal((await buy(admin)).status, 200);
+    kassa.payments.get('pay-1').status = 'succeeded';
+    const id = kassa.requests[0].body.metadata.purchase_id;
+    assert.match(await (await get(`/shop/guide?purchase=${id}`, admin)).text(), /Оплата прошла/);
+    assert.equal((await get('/shop/guide', buyer)).status, 404);
+  });
+  await withShop({ seller: {} }, async ({ state }) => {
+    assert.equal((await state('guide', 'soon')).status, 409);
+  });
+});
+
+test('бесплатный материал открыт без входа', skipWithoutDb, async () => {
+  await withShop({ seller: {}, live: false }, async ({ state, get }) => {
+    assert.equal((await state('checklist', 'on_sale')).status, 200);
+    assert.match(await (await get('/shop/checklist/read')).text(), /СЕКРЕТНЫЙ ТЕКСТ/);
+    assert.equal((await get('/shop/guide')).status, 404);
+  });
+});

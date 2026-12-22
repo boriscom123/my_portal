@@ -50,7 +50,9 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     fetch(request)
       .then((answer) => {
-        if (answer.ok) {
+        // «Не хранить» — платные материалы: из кеша их увидел бы и следующий за
+        // этим устройством, уже без входа.
+        if (answer.ok && !/no-store/.test(answer.headers.get('Cache-Control') ?? '')) {
           const copy = answer.clone();
           caches.open(CACHE).then((cache) => cache.put(request, copy));
         }

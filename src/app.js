@@ -23,6 +23,7 @@ import { lessonRoutes } from './routes/lessons.js';
 import { searchRoutes } from './routes/search.js';
 import { feedbackRoutes } from './routes/feedback.js';
 import { ideaRoutes } from './routes/ideas.js';
+import { shopRoutes } from './routes/shop.js';
 
 /**
  * Собирает приложение: прослойки и маршруты.
@@ -98,6 +99,7 @@ export function createApp({ config, pool, fetchImpl, queue = null }) {
   // Статика раньше страниц: файл с диска не должен попадать в обработчик
   // маршрута, а /styles.css и /fonts/ нужны каждой странице.
   app.use(express.static(new URL('../public', import.meta.url).pathname, { maxAge: '1h' }));
+  app.use('/', shopRoutes(config, pool, fetchImpl));
   app.use('/', pageRoutes(config, pool));
 
   return app;
