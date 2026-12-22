@@ -2372,3 +2372,16 @@ label[for='cover-file'] {
 .material :not(pre) > code {
   overflow-wrap: anywhere;
 }
+/* Галочка стоит в строке с текстом: общие правила форм растянули бы её на всю
+   ширину и поставили над ним. */
+form .shop-agree {
+  flex-direction: row;
+}
+form .shop-agree input {
+  width: auto;
+  flex: none;
+  margin-top: 4px;
+}
+.shop-gap {
+  margin-bottom: 28px;
+}

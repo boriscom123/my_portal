@@ -114,7 +114,7 @@ export function productPage({ config, user, product, purchase, owned, buyable })
 <h1>${escapeHtml(product.title)}</h1>
 <p>${escapeHtml(product.summary)}</p>
 ${purchase ? `<p class="card" role="status">${PURCHASE_NOTES[purchase]}</p>` : ''}
-<section class="card">
+<section class="card shop-gap">
   <p class="shop-price">${priceLabel(product)}</p>
   ${action({ user, product, owned, buyable })}
 </section>
@@ -147,7 +147,7 @@ export function readPage({ config, user, product, content }) {
     body: `
 ${
   product.files.length
-    ? `<section class="card"><h2>Файлы</h2><ul>${product.files
+    ? `<section class="card shop-gap"><h2>Файлы</h2><ul>${product.files
         .map(
           (file) =>
             `<li><a href="/shop/${product.slug}/file/${encodeURIComponent(file.name)}" download>${escapeHtml(file.title ?? file.name)}</a></li>`
