@@ -166,3 +166,49 @@ test('вертикальный ролик уходит как прежде', asy
   assert.deepEqual(max.messages[0].attachments, [{ type: 'video', payload: { token: 'v1' } }]);
   assert.deepEqual(result, { messageId: 'mid.1', url: null });
 });
+
+/** MAX, который первые count постов отвечает «видео ещё обрабатывается». */
+function slowMax(count) {
+  const max = fakeMax();
+  const waits = [];
+  let refused = 0;
+  return {
+    ...max,
+    waits,
+    wait: async (ms) => waits.push(ms),
+    fetchImpl: async (url, options) => {
+      if (!String(url).includes('/uploads') && refused < count) {
+        refused += 1;
+        return { ok: false, status: 400, text: async () => '{"code":"attachment.not.ready"}' };
+      }
+      return max.fetchImpl(url, options);
+    }
+  };
+}
+
+test('видео ещё обрабатывается — ждём и шлём снова, не загружая заново', async () => {
+  const [file] = await parts(1);
+  const max = slowMax(2);
+  const result = await postVideoToMax({ token: 't', channel: '-1', filePath: file.path, caption: 'Ролик', ...max });
+  assert.equal(result.messageId, 'mid.1');
+  assert.equal(max.waits.length, 2);
+  assert.equal(max.uploaded.length, 1);
+  assert.equal(max.messages.length, 1);
+});
+
+test('части ещё обрабатываются — это не отказ от нескольких видео', async () => {
+  const max = slowMax(1);
+  const result = await postPartsToMax({ token: 't', channel: '-1', parts: await parts(2), text: 'Главы', ...max });
+  assert.equal(result.multiVideo, true);
+  assert.equal(max.uploaded.length, 2);
+});
+
+test('видео так и не обработалось — понятный отказ, а не вечное ожидание', async () => {
+  const [file] = await parts(1);
+  const max = slowMax(Infinity);
+  await assert.rejects(
+    postVideoToMax({ token: 't', channel: '-1', filePath: file.path, caption: 'Ролик', ...max }),
+    /не обработал видео/
+  );
+  assert.equal(max.messages.length, 0);
+});

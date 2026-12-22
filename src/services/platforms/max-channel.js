@@ -118,16 +118,45 @@ export async function uploadVideo({
   return attachment;
 }
 
-/** Сообщение с видео в канал. */
-function sendVideoMessage({ token, channel, text, attachments, fetchImpl }) {
-  return fetchImpl(`${API}/messages?chat_id=${encodeURIComponent(channel)}`, {
-    method: 'POST',
-    headers: { Authorization: token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      text,
-      attachments: attachments.map((attachment) => ({ type: 'video', payload: { token: attachment } }))
-    })
-  });
+// Сколько ждём, пока MAX обработает залитое видео. Ролик на полминуты готов за
+// секунды, часть урока на 250 МБ — за минуты; дольше пяти минут ждать незачем:
+// воркер один, и за ним стоят другие задачи.
+const READY_PAUSE_MS = 5_000;
+const READY_ATTEMPTS = 60;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Сообщение с видео в канал.
+ *
+ * Загрузка у MAX кончается раньше обработки: на пост сразу после неё площадка
+ * отвечает attachment.not.ready. Это не отказ, а «ещё рано» — ждём и шлём то же
+ * сообщение снова. Второго поста не будет: на такой ответ поста нет вовсе.
+ * Прочие отказы отдаём как есть — с ними решает вызывающий.
+ * Вызывается из postVideoToMax и postPartsToMax.
+ */
+async function sendVideoMessage({ token, channel, text, attachments, fetchImpl, wait = sleep }) {
+  for (let attempt = 1; ; attempt += 1) {
+    const response = await fetchImpl(`${API}/messages?chat_id=${encodeURIComponent(channel)}`, {
+      method: 'POST',
+      headers: { Authorization: token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text,
+        attachments: attachments.map((attachment) => ({ type: 'video', payload: { token: attachment } }))
+      })
+    });
+    if (response.ok) return response;
+
+    // Тело ответа читается один раз, а нужно и здесь, и в failure().
+    const answer = await response.text().catch(() => '');
+    if (!answer.includes('attachment.not.ready')) {
+      return { ok: false, status: response.status, text: async () => answer };
+    }
+    if (attempt >= READY_ATTEMPTS) {
+      throw new Error('MAX не обработал видео за пять минут — отправьте ещё раз позже');
+    }
+    await wait(READY_PAUSE_MS);
+  }
 }
 
 /**
@@ -152,7 +181,8 @@ export async function postPartsToMax({
   progress = { sent: [] },
   onProgress = async () => {},
   fetchImpl = maxFetch,
-  uploadFetch = fetch
+  uploadFetch = fetch,
+  wait
 }) {
   const alreadySent = progress.sent ?? [];
 
@@ -161,7 +191,7 @@ export async function postPartsToMax({
     for (const part of parts) {
       attachments.push(await uploadVideo({ token, filePath: part.path, fetchImpl, uploadFetch }));
     }
-    const response = await sendVideoMessage({ token, channel, text, attachments, fetchImpl });
+    const response = await sendVideoMessage({ token, channel, text, attachments, fetchImpl, wait });
     if (response.ok) {
       return { messageId: readMessageId(await response.json()), url: null, multiVideo: true };
     }
@@ -185,7 +215,8 @@ export async function postPartsToMax({
       channel,
       text: index === 0 ? text : parts[index].caption,
       attachments: [attachment],
-      fetchImpl
+      fetchImpl,
+      wait
     });
     if (!response.ok) await failure(response, token);
     sent.push(readMessageId(await response.json()));
@@ -207,7 +238,8 @@ export async function postVideoToMax({
   filePath,
   caption,
   fetchImpl = maxFetch,
-  uploadFetch = fetch
+  uploadFetch = fetch,
+  wait
 }) {
   const attachment = await uploadVideo({
     token,
@@ -217,13 +249,13 @@ export async function postVideoToMax({
     uploadFetch
   });
 
-  const response = await fetchImpl(`${API}/messages?chat_id=${encodeURIComponent(channel)}`, {
-    method: 'POST',
-    headers: { Authorization: token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      text: caption,
-      attachments: [{ type: 'video', payload: { token: attachment } }]
-    })
+  const response = await sendVideoMessage({
+    token,
+    channel,
+    text: caption,
+    attachments: [attachment],
+    fetchImpl,
+    wait
   });
   if (!response.ok) await failure(response, token);
 

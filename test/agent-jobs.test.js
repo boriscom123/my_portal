@@ -260,12 +260,42 @@ test('выкладка: подключённые площадки — в оче�
       { name: 'youtube', title: 'YouTube Shorts', job: 'publishYoutubeShort', ready: async () => false, mode: async () => 'semi' }
     ];
     const result = await makeAgentPublish(config, pool, queue, platforms, { fetchImpl })({ shortId: draft.shortId });
-    assert.deepEqual(result, { queued: ['Telegram'], skipped: ['YouTube Shorts'] });
+    assert.deepEqual(result, { queued: ['Telegram'], skipped: ['YouTube Shorts'], broken: [] });
     assert.equal(queue.added[0].name, 'publishTelegram');
 
     const { rows } = await pool.query('SELECT status FROM shorts WHERE id = $1', [draft.shortId]);
     assert.equal(rows[0].status, 'published');
     assert.ok(calls.some((call) => /Не подключены: YouTube Shorts/.test(call.body?.text ?? '')));
+  });
+});
+
+test('истёкший доступ одной площадки не мешает остальным', skipWithoutDb, async () => {
+  const config = await makeConfig();
+  const { calls, fetchImpl } = fakeTelegram();
+  await withTestDb(async (pool) => {
+    const draft = await createDraft(pool, {
+      topic: { url: 'https://n/1', title: 'Новость', source: 'X', summary: '' },
+      script: SCRIPT
+    });
+    await moveDraft(pool, draft.shortId, { from: ['rendering'], to: 'published' });
+    const queue = fakeQueue();
+    const mode = async () => 'auto';
+    const platforms = [
+      {
+        name: 'instagram',
+        title: 'Instagram',
+        job: 'publishInstagram',
+        ready: async () => {
+          throw new Error('доступ истёк');
+        },
+        mode
+      },
+      { name: 'youtube', title: 'YouTube Shorts', job: 'publishYoutubeShort', ready: async () => true, mode }
+    ];
+    const result = await makeAgentPublish(config, pool, queue, platforms, { fetchImpl })({ shortId: draft.shortId });
+    assert.deepEqual(result, { queued: ['YouTube Shorts'], skipped: [], broken: ['Instagram'] });
+    assert.deepEqual(queue.added.map((job) => job.name), ['publishYoutubeShort']);
+    assert.ok(calls.some((call) => /не ушёл в Instagram: доступ истёк/.test(call.body?.text ?? '')));
   });
 });
 

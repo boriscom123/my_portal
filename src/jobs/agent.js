@@ -297,8 +297,20 @@ export function makeAgentPublish(config, pool, queue, platforms, { fetchImpl = f
     const short = await publishShort(pool, draft.slug, true);
     const queued = [];
     const skipped = [];
+    const broken = [];
     for (const target of platforms) {
-      if (!(await target.ready(pool, config))) {
+      // Проверка сама ходит в сеть (Instagram продлевает доступ) и может
+      // упасть. Одна площадка с истёкшим доступом не должна оставить без
+      // ролика тех, кто в списке после неё.
+      let ready;
+      try {
+        ready = await target.ready(pool, config);
+      } catch (error) {
+        console.error(`Агент: ${target.title} недоступен:`, error.message);
+        broken.push({ title: target.title, reason: error.message });
+        continue;
+      }
+      if (!ready) {
         skipped.push(target.title);
         continue;
       }
@@ -327,7 +339,14 @@ export function makeAgentPublish(config, pool, queue, platforms, { fetchImpl = f
         fetchImpl
       );
     }
-    return { queued, skipped };
+    for (const { title, reason } of broken) {
+      await tellAdmin(
+        config,
+        `❌ «${short.title}» не ушёл в ${title}: ${reason.slice(0, 500)}`,
+        fetchImpl
+      );
+    }
+    return { queued, skipped, broken: broken.map((item) => item.title) };
   };
 }
 
