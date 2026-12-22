@@ -20,8 +20,8 @@ test('картинка логотипа лежит в репозитории и 
 test('знак масштабируется по ширине кадра и стоит сверху по центру', () => {
   const graph = withLogo('scale=1080:1920');
   assert.match(graph, /^\[in\]scale=1080:1920,split\[base\]\[size\]/);
-  assert.match(graph, /\[raw\]\[size\]scale=w=rw\*0\.42:h=-1\[logo\]/);
-  assert.match(graph, /overlay=x=\(W-w\)\/2:y=H\*0\.05\[out\]$/);
+  assert.match(graph, /\[raw\]\[size\]scale=w=rw\*0\.62:h=-1\[logo\]/);
+  assert.match(graph, /overlay=x=\(W-w\)\/2:y=H\*0\.15\[out\]$/);
   assert.match(withLogo(''), /^\[in\]split/, 'без цепочки кадр идёт прямо под знак');
 });
 

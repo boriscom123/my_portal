@@ -2,7 +2,7 @@
 //
 // Задача — сделать ролик без единого чужого кадра: фон рисует сам ffmpeg
 // (медленный градиент в цветах портала), сверху логотип, под ним крупный
-// заголовок на первые секунды, по центру — титры. Чужие картинки и видео на
+// заголовок на первые секунды, ниже середины — титры. Чужие картинки и видео на
 // монетизируемых площадках — жалобы правообладателей, поэтому их здесь нет.
 //
 // Кадр 1080×1920, 30 кадров в секунду — то, что берут все площадки коротких
@@ -89,17 +89,16 @@ export function ffmpegArgsForAgentVideo({ audio, subtitles, headlineFile, durati
     'c0=0x0b1026:c1=0x2a1b6b:c2=0x0f3a5f:n=3';
   const chain = [
     'format=yuv420p',
-    // Заголовок — в верхней трети под логотипом, крупно, первые секунды.
+    // Заголовок — под логотипом, крупно, первые секунды.
     `drawtext=fontfile=${FONT_BOLD}:textfile=${escapePath(headlineFile)}:fontsize=84:` +
-      'fontcolor=white:line_spacing=18:text_align=center:x=(w-text_w)/2:y=h*0.18:' +
+      'fontcolor=white:line_spacing=18:text_align=center:x=(w-text_w)/2:y=h*0.315:' +
       'box=1:boxcolor=0x000000@0.35:boxborderw=28:' +
       `enable='lt(t\\,${HEADLINE_SECONDS})'`,
-    // Титры по центру кадра: внизу их закрывают кнопки площадок. Alignment=10
-    // — середина кадра в старой нумерации SSA, которой libass читает стиль у
-    // srt; по «цифровой клавиатуре» (5) титры уехали в левый верхний угол —
-    // проверено на кадре.
+    // Титры чуть ниже середины: выше стоят логотип и заголовок, а в самом низу
+    // их закрыли бы кнопки площадок. Alignment=2 — от нижнего края, MarginV —
+    // отступ от него в долях условной высоты 288: 85 — это 30% кадра.
     `subtitles=${escapePath(subtitles)}:force_style='FontName=DejaVu Sans,Bold=1,Fontsize=13,` +
-      "PrimaryColour=&HFFFFFF,OutlineColour=&H000000,Outline=1.4,Shadow=0,Alignment=10,MarginL=20,MarginR=20'"
+      "PrimaryColour=&HFFFFFF,OutlineColour=&H000000,Outline=1.4,Shadow=0,Alignment=2,MarginV=85,MarginL=20,MarginR=20'"
   ].join(',');
   // Логотип — всё время: ролик, пересланный без подписи, всё равно говорит,
   // откуда он. Он и заменил прежнюю строку с именем канала внизу кадра.
