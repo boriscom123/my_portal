@@ -40,6 +40,8 @@ import {
   ffmpegArgsForAuthorFilm,
   wrapHeadline
 } from '../lib/agent-video.js';
+import { buildBackdrop } from '../services/agent-backdrops.js';
+import { correctByScript } from '../lib/spoken-script.js';
 import { archiveRecording, getPhrase } from '../services/voice-archive.js';
 import { mediaPath, registerAsset, forgetAssetByPath, assetById } from '../services/media.js';
 import { getShortById, setShortFile, publishShort } from '../services/shorts.js';
@@ -149,7 +151,8 @@ async function authorVoice({ config, pool, speech, draft, dir, fetchImpl }) {
   const ogg = await downloadBotFile(config, draft.authorFileId, `${dir}/author.ogg`, fetchImpl);
   const spoken = `${dir}/author.wav`;
   await runFfmpeg(ffmpegArgsForAuthorVoice(ogg, spoken));
-  const { segments } = await speech.transcribe(ogg);
+  const heard = await speech.transcribe(ogg);
+  const segments = correctByScript(heard.segments, draft.script.sentences);
   await rm(ogg, { force: true });
   if (!segments.length) throw new Error('в голосовом не распознано ни слова');
   // Архив — не повод оставить автора без ролика: запись есть и в Telegram.
@@ -184,10 +187,11 @@ async function authorVoice({ config, pool, speech, draft, dir, fetchImpl }) {
  * кадре, сверху логотип. Сценарий агента здесь только подсказка автору —
  * подписи для площадок остаются из него.
  */
-async function authorFilm({ config, speech, fileId, dir, output, fetchImpl }) {
+async function authorFilm({ config, speech, draft, dir, output, fetchImpl }) {
   if (!speech) throw new Error('распознавание речи не настроено — титры к видео автора не сделать');
-  const input = await downloadBotFile(config, fileId, `${dir}/author-video`, fetchImpl);
-  const { segments } = await speech.transcribe(input);
+  const input = await downloadBotFile(config, draft.authorFileId, `${dir}/author-video`, fetchImpl);
+  const heard = await speech.transcribe(input);
+  const segments = correctByScript(heard.segments, draft.script.sentences);
   if (!segments.length) throw new Error('в видео не распознано ни слова');
   const subtitles = `${dir}/subtitles.srt`;
   await writeFile(subtitles, toSrt(splitLongSegments(segments)));
@@ -217,13 +221,18 @@ async function agentVideo({ config, pool, speech, tts, draft, dir, output, fetch
   await writeFile(subtitles, toSrt(splitLongSegments(segments, SUBTITLE_CHARS)));
   const headlineFile = `${dir}/headline.txt`;
   await writeFile(headlineFile, wrapHeadline(draft.script.headline || draft.script.title));
+  const durationSeconds = await probeDuration(audio);
+  const backdrop = await buildBackdrop({
+    pool, config, shortId: draft.shortId, durationSeconds, dir, fetchImpl
+  });
   await runFfmpeg(
     ffmpegArgsForAgentVideo({
       audio,
       subtitles,
       headlineFile,
-      durationSeconds: await probeDuration(audio),
-      output
+      durationSeconds,
+      output,
+      backdrop
     })
   );
   return segments;
@@ -259,7 +268,7 @@ export function makeAgentRender(config, pool, { tts, speech = null, texts = null
       const output = mediaPath(config, relative);
       const segments =
         draft.voice === 'film' && draft.authorFileId
-          ? await authorFilm({ config, speech, fileId: draft.authorFileId, dir: work, output, fetchImpl })
+          ? await authorFilm({ config, speech, draft, dir: work, output, fetchImpl })
           : await agentVideo({ config, pool, speech, tts, draft, dir: work, output, fetchImpl });
 
       await forgetAssetByPath(pool, { shortId, path: relative });

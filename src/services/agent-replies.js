@@ -9,7 +9,14 @@
 // Кнопки остаются под черновиком, пока он не выложен или не выброшен: автор
 // мог нажать «Надиктую сам», передумать и нажать «Выложить» как есть.
 // Вызывается из src/routes/telegram-bot.js.
-import { parseButton, isAdmin, answerButton, tellAdmin, closeDraftMessage, draftCaption, ACTIONS } from './agent-bot.js';
+import { parseButton, isAdmin, answerButton, tellAdmin, backdropKeyboard, closeDraftMessage, draftCaption, ACTIONS } from './agent-bot.js';
+import {
+  BACKDROP_LIMIT,
+  addBackdrop,
+  dropBackdrops,
+  startBackdrops,
+  useBackdrops
+} from './agent-backdrops.js';
 import { endingFor } from './voice-archive.js';
 import { getDraft, moveDraft, draftWaitingFor, OPEN_STATES } from './shorts-agent.js';
 import { addJob, JOBS } from '../queue.js';
@@ -29,6 +36,15 @@ export function videoOf(message) {
   const document = message.document;
   if (document && String(document.mime_type ?? '').startsWith('video/')) return document;
   return null;
+}
+
+// Что из присланного файлом ffmpeg прочтёт как картинку.
+const IMAGE_FILES = ['image/jpeg', 'image/png', 'image/webp'];
+
+/** Фото из сообщения: самый крупный размер или картинка, присланная файлом. */
+function photoOf(message) {
+  if (message.photo?.length) return message.photo.at(-1);
+  return IMAGE_FILES.includes(message.document?.mime_type) ? message.document : null;
 }
 
 async function onButton(config, pool, queue, query, fetchImpl) {
@@ -95,6 +111,48 @@ async function onButton(config, pool, queue, query, fetchImpl) {
     return true;
   }
 
+  if (button.action === ACTIONS.backdrop) {
+    if (!(await moveDraft(pool, draft.shortId, { from: OPEN_STATES, to: 'backdrop_wait' }))) return closed().then(() => true);
+    await startBackdrops(pool, draft.shortId);
+    await answerButton(config, query.id, '', fetchImpl);
+    await tellAdmin(
+      config,
+      `🖼 Пришлите фото и видео для фона, до ${BACKDROP_LIMIT} штук: они разделят ролик поровну в том же порядке. ` +
+        'Лучше вертикальные и обычным видео, не файлом. Звук из видео уберу, голос останется прежним. ' +
+        'Когда пришлёте всё, нажмите «Собрать».',
+      fetchImpl,
+      backdropKeyboard(draft.shortId)
+    );
+    return true;
+  }
+
+  if (button.action === ACTIONS.build || button.action === ACTIONS.plain) {
+    if (draft.state !== 'backdrop_wait') return closed().then(() => true);
+    const plain = button.action === ACTIONS.plain;
+    if (plain) await dropBackdrops(pool, draft.shortId);
+    else if (!(await useBackdrops(pool, draft.shortId))) {
+      await answerButton(config, query.id, 'Сначала пришлите фото или видео', fetchImpl);
+      return true;
+    }
+    const moved = await rebuild(
+      config,
+      pool,
+      queue,
+      draft,
+      {
+        to: 'rendering',
+        // Ролик «Сниму сам» — это видео целиком, фон под него не подложить:
+        // дальше текст читает синтезатор, пока автор не надиктует.
+        fields: draft.voice === 'film' ? { voice: 'synth', authorFileId: null } : {},
+        outcome: plain ? '🎬 Возвращаю обычный фон' : '🖼 Собираю с вашим фоном',
+        rewrite: false
+      },
+      fetchImpl
+    );
+    await answerButton(config, query.id, moved ? 'Собираю, пришлю через пару минут' : 'Уже собираю', fetchImpl);
+    return true;
+  }
+
   if (button.action === ACTIONS.redo) {
     if (!(await moveDraft(pool, draft.shortId, { from: OPEN_STATES, to: 'redo_wait' }))) return closed().then(() => true);
     await answerButton(config, query.id, '', fetchImpl);
@@ -125,16 +183,40 @@ async function onMessage(config, pool, queue, message, fetchImpl) {
   if (!isAdmin(config, message.from?.id)) return false;
 
   const video = videoOf(message);
-  if (video) {
-    const draft = await draftWaitingFor(pool, 'film_wait');
+  const photo = photoOf(message);
+  if (video || photo) {
+    // Видео ждут и «Сниму сам», и «Свой фон»: оно для того, что нажато последним.
+    const draft = await draftWaitingFor(pool, video ? ['film_wait', 'backdrop_wait'] : 'backdrop_wait');
     if (!draft) return false;
-    if (!config.telegram?.apiUrl && Number(video.file_size ?? 0) > CLOUD_FILE_LIMIT) {
+    if (!config.telegram?.apiUrl && Number((video ?? photo).file_size ?? 0) > CLOUD_FILE_LIMIT) {
       // Черновик остаётся ждать видео: автор пришлёт покороче или сжатое.
       await tellAdmin(
         config,
-        '🎥 Видео больше 20 МБ — Telegram не отдаёт боту такие файлы. Пришлите покороче или в меньшем качестве.',
+        '🎥 Файл больше 20 МБ — Telegram не отдаёт боту такие файлы. Пришлите покороче или в меньшем качестве.',
         fetchImpl
       );
+      return true;
+    }
+    if (draft.state === 'backdrop_wait') {
+      const { count, first, full } = await addBackdrop(pool, {
+        shortId: draft.shortId,
+        messageId: message.message_id,
+        album: message.media_group_id ?? null,
+        kind: video ? 'video' : 'photo',
+        fileId: (video ?? photo).file_id
+      });
+      if (first) {
+        await tellAdmin(
+          config,
+          full
+            ? `🖼 Уже ${count} кадров, больше не возьму. Нажмите «Собрать».`
+            : message.media_group_id
+              ? '🖼 Альбом принял. Пришлите ещё или нажмите «Собрать».'
+              : `🖼 Кадр принят, всего ${count}. Пришлите ещё или нажмите «Собрать».`,
+          fetchImpl,
+          backdropKeyboard(draft.shortId)
+        );
+      }
       return true;
     }
     await rebuild(

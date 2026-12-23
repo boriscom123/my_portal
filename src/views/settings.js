@@ -22,6 +22,7 @@ const DRAFT_STATES = {
   awaiting: 'ждёт решения',
   voice_wait: 'ждёт голосовое',
   film_wait: 'ждёт видео',
+  backdrop_wait: 'ждёт фон',
   redo_wait: 'ждёт поправку',
   published: 'выложен',
   rejected: 'выброшен',
@@ -121,7 +122,8 @@ function agentBlock({ settings, voices, botUsername, hasChat, recent, topics = [
     место занимают новости.
     Готовый ролик приходит вам в личку от
     ${botUsername ? `<a href="https://t.me/${escapeHtml(botUsername)}">@${escapeHtml(botUsername)}</a>` : 'бота портала'}
-    с кнопками «Выложить», «Надиктую сам», «Переделать», «Выбросить». Без
+    с кнопками «Выложить», «Надиктую сам», «Сниму сам», «Свой фон», «Переделать»,
+    «Выбросить». Без
     «Выложить» никуда ничего не уходит.
   </p>
   ${

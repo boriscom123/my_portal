@@ -99,7 +99,7 @@ export function ffmpegArgsForAuthorVoice(input, output) {
  * headlineFile — файл с текстом: так в drawtext не приходится экранировать
  * кавычки и двоеточия заголовка, а они в новостях бывают всегда.
  */
-export function ffmpegArgsForAgentVideo({ audio, subtitles, headlineFile, durationSeconds, output }) {
+export function ffmpegArgsForAgentVideo({ audio, subtitles, headlineFile, durationSeconds, output, backdrop = null }) {
   const { width, height, fps } = FRAME;
   const seconds = Math.max(1, durationSeconds).toFixed(3);
   // Тёмный фон в цветах портала: глубокий синий в фиолетовый. Медленно:
@@ -109,6 +109,11 @@ export function ffmpegArgsForAgentVideo({ audio, subtitles, headlineFile, durati
     'c0=0x0b1026:c1=0x2a1b6b:c2=0x0f3a5f:n=3';
   const chain = [
     'format=yuv420p',
+    // Кадры автора бывают светлыми: без затемнения белые титры на них теряются.
+    // Не drawbox: на yuv420p он гасит цвет сильнее яркости, и фото сереет.
+    ...(backdrop
+      ? ['lutyuv=y=16+(val-16)*0.65:u=128+(val-128)*0.65:v=128+(val-128)*0.65']
+      : []),
     // Заголовок — под логотипом, крупно, первые секунды.
     `drawtext=fontfile=${FONT_BOLD}:textfile=${escapePath(headlineFile)}:fontsize=84:` +
       'fontcolor=white:line_spacing=18:text_align=center:x=(w-text_w)/2:y=h*0.39:' +
@@ -128,8 +133,7 @@ export function ffmpegArgsForAgentVideo({ audio, subtitles, headlineFile, durati
   return [
     '-hide_banner',
     '-loglevel', 'error',
-    '-f', 'lavfi',
-    '-i', background,
+    ...(backdrop ? ['-i', backdrop] : ['-f', 'lavfi', '-i', background]),
     '-i', audio,
     '-filter_complex', video,
     '-map', '[v]',
@@ -142,6 +146,57 @@ export function ffmpegArgsForAgentVideo({ audio, subtitles, headlineFile, durati
     '-b:a', '128k',
     '-shortest',
     '-movflags', '+faststart',
+    '-y',
+    output
+  ];
+}
+
+// Фото берём с запасом в полтора раза: приближение не должно мылить картинку.
+const PHOTO = { width: 1620, height: 2880 };
+
+const cover = (width, height) =>
+  `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1`;
+
+/**
+ * Кадр автора для архива: вертикальный, видео без звука и не длиннее минуты —
+ * длиннее ролик не бывает, а место на диске общее.
+ */
+export function ffmpegArgsForBackdropMaster({ input, kind, output }) {
+  const { width, height, fps } = FRAME;
+  return [
+    '-hide_banner',
+    '-loglevel', 'error',
+    '-i', input,
+    ...(kind === 'photo'
+      ? ['-vf', cover(PHOTO.width, PHOTO.height), '-frames:v', '1', '-q:v', '3']
+      : [
+          '-t', '60',
+          '-an',
+          '-vf', `${cover(width, height)},fps=${fps}`,
+          '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-pix_fmt', 'yuv420p'
+        ]),
+    '-y',
+    output
+  ];
+}
+
+/** Кусок подложки нужной длины: фото медленно приближается, видео идёт по кругу. */
+export function ffmpegArgsForBackdropPart({ input, kind, seconds, output }) {
+  const { width, height, fps } = FRAME;
+  const frames = Math.max(1, Math.round(seconds * fps));
+  const zoom =
+    `zoompan=z='1+0.12*on/${frames}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':` +
+    `d=${frames}:s=${width}x${height}:fps=${fps}`;
+  return [
+    '-hide_banner',
+    '-loglevel', 'error',
+    ...(kind === 'photo' ? [] : ['-stream_loop', '-1']),
+    '-i', input,
+    '-an',
+    '-vf', kind === 'photo' ? `${zoom},setsar=1` : `fps=${fps}`,
+    '-frames:v', String(frames),
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
+    '-video_track_timescale', '15360',
     '-y',
     output
   ];

@@ -19,6 +19,9 @@ export const ACTIONS = {
   publish: 'publish',
   voice: 'voice',
   film: 'film',
+  backdrop: 'backdrop',
+  build: 'build',
+  plain: 'plain',
   redo: 'redo',
   reject: 'reject'
 };
@@ -44,7 +47,7 @@ export function buttonData(action, shortId) {
 
 /** Разбирает данные кнопки; null — кнопка не агента или испорчена. */
 export function parseButton(data) {
-  const match = /^agent:(publish|voice|film|redo|reject):(\d+)$/.exec(String(data ?? ''));
+  const match = /^agent:(publish|voice|film|backdrop|build|plain|redo|reject):(\d+)$/.exec(String(data ?? ''));
   return match ? { action: match[1], shortId: Number(match[2]) } : null;
 }
 
@@ -61,10 +64,21 @@ export function draftKeyboard(shortId) {
         { text: '🎙 Надиктую сам', callback_data: buttonData(ACTIONS.voice, shortId) },
         { text: '🎥 Сниму сам', callback_data: buttonData(ACTIONS.film, shortId) }
       ],
+      [{ text: '🖼 Свой фон', callback_data: buttonData(ACTIONS.backdrop, shortId) }],
       [
         { text: '🔁 Переделать', callback_data: buttonData(ACTIONS.redo, shortId) },
         { text: '🗑 Выбросить', callback_data: buttonData(ACTIONS.reject, shortId) }
       ]
+    ]
+  };
+}
+
+/** Кнопки, пока автор присылает кадры для фона. */
+export function backdropKeyboard(shortId) {
+  return {
+    inline_keyboard: [
+      [{ text: '🎬 Собрать', callback_data: buttonData(ACTIONS.build, shortId) }],
+      [{ text: 'Вернуть обычный фон', callback_data: buttonData(ACTIONS.plain, shortId) }]
     ]
   };
 }
@@ -118,13 +132,18 @@ export async function sendDraft(config, { filePath, caption, shortId }, fetchImp
 }
 
 /** Пишет автору словами. */
-export async function tellAdmin(config, text, fetchImpl = fetch) {
+export async function tellAdmin(config, text, fetchImpl = fetch, keyboard = null) {
   const chatId = adminChatId(config);
   if (!chatId) return null;
   const result = await call(
     config,
     'sendMessage',
-    { chat_id: chatId, text, link_preview_options: { is_disabled: true } },
+    {
+      chat_id: chatId,
+      text,
+      link_preview_options: { is_disabled: true },
+      ...(keyboard ? { reply_markup: keyboard } : {})
+    },
     fetchImpl
   );
   return result.message_id;

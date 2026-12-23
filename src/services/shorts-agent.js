@@ -20,7 +20,7 @@ export const AGENT_VOICES = [
 
 // Состояния, где черновик ещё ждёт решения автора. Только из них его можно
 // выложить или выбросить — кнопкой в боте или на сайте.
-export const OPEN_STATES = ['awaiting', 'voice_wait', 'film_wait', 'redo_wait'];
+export const OPEN_STATES = ['awaiting', 'voice_wait', 'film_wait', 'backdrop_wait', 'redo_wait'];
 
 // Свежесть темы. Трое суток: ролик про новость недельной давности в ленте уже
 // никому не нужен, а у выходных должен быть шанс попасть в понедельник.
@@ -155,12 +155,12 @@ export async function getDraft(pool, shortId) {
 
 /**
  * Черновик, который ждёт ответа автора словами или голосом.
- * Самый свежий: автор отвечает на то, что нажал последним.
+ * state — одно состояние или несколько. Самый свежий: автор отвечает на то, что нажал последним.
  */
 export async function draftWaitingFor(pool, state) {
   const { rows } = await pool.query(
-    `${DRAFT_SELECT} WHERE d.state = $1 ORDER BY d.updated_at DESC LIMIT 1`,
-    [state]
+    `${DRAFT_SELECT} WHERE d.state = ANY($1::text[]) ORDER BY d.updated_at DESC LIMIT 1`,
+    [[].concat(state)]
   );
   return rows.length ? toDraft(rows[0]) : null;
 }
