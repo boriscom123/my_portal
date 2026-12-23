@@ -88,6 +88,14 @@ export async function nextOwnTopic(pool, exceptIds = []) {
   return row ? toTopic(row) : null;
 }
 
+/** Сколько тем про автора ещё в очереди: о последних стоит предупредить. */
+export async function aboutTopicsLeft(pool) {
+  const { rows } = await pool.query(
+    `SELECT count(*)::int AS n FROM agent_own_topics WHERE state = 'approved' AND kind = 'about'`
+  );
+  return rows[0].n;
+}
+
 /** Тема в том виде, в каком её ждут сценарий и черновик. */
 export function asDraftTopic(config, topic) {
   return {

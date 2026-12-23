@@ -20,7 +20,10 @@ export const AGENT_VOICES = [
 
 // Состояния, где черновик ещё ждёт решения автора. Только из них его можно
 // выложить или выбросить — кнопкой в боте или на сайте.
-export const OPEN_STATES = ['awaiting', 'voice_wait', 'film_wait', 'backdrop_wait', 'redo_wait'];
+export const OPEN_STATES = ['script', 'awaiting', 'voice_wait', 'film_wait', 'backdrop_wait', 'redo_wait'];
+
+/** Ролик за автором, а записи ещё нет: собирать и выкладывать нечего. */
+export const needsRecording = (draft) => draft.byAuthor && !draft.authorFileId;
 
 // Свежесть темы. Трое суток: ролик про новость недельной давности в ленте уже
 // никому не нужен, а у выходных должен быть шанс попасть в понедельник.
@@ -90,7 +93,7 @@ export async function takenTopicUrls(pool, urls) {
  * сделать два ролика об одной новости.
  * null — тему уже взял кто-то другой.
  */
-export async function createDraft(pool, { topic, script }) {
+export async function createDraft(pool, { topic, script, byAuthor = false }) {
   const { rows: topics } = await pool.query(
     `INSERT INTO agent_topics (url, title, source, summary, kind, link) VALUES ($1, $2, $3, $4, $5, $6)
      ON CONFLICT (url) DO NOTHING RETURNING id`,
@@ -112,8 +115,8 @@ export async function createDraft(pool, { topic, script }) {
   });
   await pool.query(`UPDATE shorts SET origin = 'agent' WHERE id = $1`, [short.id]);
   await pool.query(
-    `INSERT INTO agent_drafts (short_id, topic_id, script) VALUES ($1, $2, $3::jsonb)`,
-    [short.id, topics[0].id, JSON.stringify(script)]
+    `INSERT INTO agent_drafts (short_id, topic_id, script, by_author) VALUES ($1, $2, $3::jsonb, $4)`,
+    [short.id, topics[0].id, JSON.stringify(script), byAuthor]
   );
   return getDraft(pool, short.id);
 }
@@ -125,6 +128,7 @@ function toDraft(row) {
     state: row.state,
     script: row.script ?? {},
     voice: row.voice,
+    byAuthor: row.by_author,
     authorFileId: row.author_file_id,
     instruction: row.instruction,
     botMessageId: row.bot_message_id === null ? null : Number(row.bot_message_id),
@@ -175,6 +179,7 @@ export async function moveDraft(pool, shortId, { from, to, fields = {} }) {
   const columns = {
     script: 'script',
     voice: 'voice',
+    byAuthor: 'by_author',
     authorFileId: 'author_file_id',
     instruction: 'instruction',
     botMessageId: 'bot_message_id',
@@ -197,8 +202,9 @@ export async function moveDraft(pool, shortId, { from, to, fields = {} }) {
 /** Сколько черновиков агент завёл с начала суток по Москве — чтобы не превысить норму. */
 export async function draftsToday(pool) {
   const { rows } = await pool.query(
-    `SELECT count(*)::int AS n, count(*) FILTER (WHERE kind <> 'news')::int AS own FROM agent_topics
-      WHERE picked_at >= date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow'`
+    `SELECT count(*)::int AS n, count(*) FILTER (WHERE d.by_author)::int AS own
+       FROM agent_topics t LEFT JOIN agent_drafts d ON d.topic_id = t.id
+      WHERE t.picked_at >= date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow'`
   );
   return { all: rows[0].n, own: rows[0].own };
 }

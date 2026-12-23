@@ -61,6 +61,8 @@ export const JOBS = {
   agentRender: 'agentRender',
   agentPublish: 'agentPublish',
   publishYoutubeShort: 'publishYoutubeShort',
+  // Цифры Instagram автору в личку: по понедельникам.
+  instagramReport: 'instagramReport',
   // Титры, вшитые в картинку ролика: смотреть без звука. По кнопке.
   burnShortSubtitles: 'burnShortSubtitles'
 };
@@ -97,6 +99,15 @@ export async function scheduleAgent(queue, { everyMs = 60 * 60 * 1000 } = {}) {
     'shorts-agent',
     { every: everyMs },
     { name: JOBS.agentCollect, data: { scheduled: true }, opts: { removeOnComplete: 24, removeOnFail: 24 } }
+  );
+}
+
+/** Отчёт по Instagram: понедельник, десять утра по Москве. */
+export async function scheduleInstagramReport(queue) {
+  return queue.upsertJobScheduler(
+    'instagram-report',
+    { pattern: '0 10 * * 1', tz: 'Europe/Moscow' },
+    { name: JOBS.instagramReport, data: {}, opts: { removeOnComplete: 5, removeOnFail: 5 } }
   );
 }
 
@@ -187,6 +198,7 @@ const NO_RETRY_JOBS = new Set([
   // сбора — второе сообщение о той же ошибке модели. Следующий сбор будет
   // через час сам.
   JOBS.agentCollect,
+  JOBS.instagramReport,
   JOBS.agentRender,
   JOBS.agentPublish,
   // Рисование обложки: слой рисования сам перебирает модели на «занято», а

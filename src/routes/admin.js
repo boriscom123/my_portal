@@ -62,7 +62,13 @@ import {
   setEnding
 } from '../services/voice-archive.js';
 import { addOwnTopic, approveOwnTopic, removeOwnTopic } from '../services/agent-topics.js';
-import { saveAgentSettings, moveDraft, OPEN_STATES } from '../services/shorts-agent.js';
+import {
+  saveAgentSettings,
+  getDraft,
+  moveDraft,
+  needsRecording,
+  OPEN_STATES
+} from '../services/shorts-agent.js';
 import { youtubeAccessToken } from '../services/platforms/youtube-auth.js';
 import { instagramAccess } from '../services/platforms/instagram-auth.js';
 import { youtubeApp, channelApp } from '../services/platform-apps.js';
@@ -487,6 +493,12 @@ export function adminRoutes(config, pool, fetchImpl = fetch) {
   });
 
   router.post('/shorts/:slug/publish', async (req, res) => {
+    const current = await getShortBySlug(pool, req.params.slug);
+    const waiting = current ? await getDraft(pool, current.id) : null;
+    if (req.body?.publish !== false && waiting && needsRecording(waiting)) {
+      // Файл мог остаться от прежнего варианта, а сценарий уже другой.
+      throw new PublicError('Этот ролик ждёт вашей записи — пришлите её боту', 409);
+    }
     const short = await publishShort(pool, req.params.slug, req.body?.publish !== false);
     if (!short) throw new PublicError('Ролик не найден', 404);
     if (short.status === 'published' && !short.assetId) {

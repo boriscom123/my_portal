@@ -7,10 +7,11 @@
 import { loadConfig } from './config.js';
 import { createPool } from './db.js';
 import { waitForSchema } from './migrate.js';
-import { createQueue, createWorker, scheduleCleanup, scheduleAgent, isPipelineJob, JOBS } from './queue.js';
+import { createQueue, createWorker, scheduleCleanup, scheduleAgent, scheduleInstagramReport, isPipelineJob, JOBS } from './queue.js';
 import { createWebPushChannel } from './services/notify/webpush.js';
 import { createTelegramChannel } from './services/notify/telegram.js';
 import { notifyJobDone } from './services/notify/lesson.js';
+import { makeInstagramReport } from './jobs/instagram-report.js';
 import { makeFetchSource } from './jobs/fetch-source.js';
 import { makeExtractAudio } from './jobs/extract-audio.js';
 import { makeSubtitles } from './jobs/subtitles.js';
@@ -231,6 +232,7 @@ const handlers = {
     speech,
     texts: createTexts(config)
   }),
+  [JOBS.instagramReport]: makeInstagramReport(config, pool),
   [JOBS.agentPublish]: makeAgentPublish(config, pool, queue, agentPlatforms),
   [JOBS.publishYoutubeShort]: makePublishYoutubeShort(config, pool, {
     accessToken: youtubeAccessToken,
@@ -389,6 +391,7 @@ worker.on('failed', async (job, err) => {
 
 await scheduleCleanup(queue);
 await scheduleAgent(queue);
+await scheduleInstagramReport(queue);
 
 console.log(`Воркер поднят, известные шаги: ${Object.values(JOBS).join(', ')}`);
 

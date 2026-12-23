@@ -18,11 +18,14 @@ import {
   createDraft,
   getDraft,
   moveDraft,
-  draftsToday
+  draftsToday,
+  needsRecording
 } from '../services/shorts-agent.js';
-import { nextOwnTopic, markTopicUsed, asDraftTopic } from '../services/agent-topics.js';
+import { aboutTopicsLeft, nextOwnTopic, markTopicUsed, asDraftTopic } from '../services/agent-topics.js';
 import {
   sendDraft,
+  scriptText,
+  scriptKeyboard,
   tellAdmin,
   draftCaption,
   linkLine,
@@ -53,6 +56,9 @@ import { addJob, JOBS } from '../queue.js';
 // трёх десятков знаков занимает всю ширину.
 const SUBTITLE_CHARS = 28;
 
+// Когда предупреждать, что темы про автора кончаются: пара дней в запасе.
+const TOPICS_WARNING = 2;
+
 /**
  * Сбор: свежие новости → выбор моделью → сценарии → черновики в сборку.
  * manual — нажата «Собрать сейчас»: тогда собираем полную норму, даже если
@@ -74,10 +80,10 @@ export function makeAgentCollect(config, pool, queue, texts, { fetchImpl = fetch
     if (count <= 0) return { skipped: 'норма на сегодня собрана' };
 
     let made = 0;
-    const write = async (topic) => {
+    const write = async (topic, byAuthor = false) => {
       try {
         const script = await texts.writeShortScript(topic);
-        const draft = await createDraft(pool, { topic, script });
+        const draft = await createDraft(pool, { topic, script, byAuthor });
         if (!draft) return false;
         await addJob(queue, JOBS.agentRender, { shortId: draft.shortId });
         made += 1;
@@ -89,15 +95,25 @@ export function makeAgentCollect(config, pool, queue, texts, { fetchImpl = fetch
       }
     };
 
-    // Половина роликов — свои: про автора и товары. Кончились темы — их место
-    // занимают новости, чтобы утро не осталось без ролика.
-    const ownCount = Math.min(count, Math.floor(settings.perDay / 2) - today.own);
+    // Половину роликов записывает автор: ему приходит сценарий про него или
+    // товар. Кончились темы — сценарий пишется по новости.
+    let forAuthor = Math.min(count, Math.floor(settings.perDay / 2) - today.own);
     const tried = [];
-    for (let left = ownCount; left > 0; left -= 1) {
+    while (forAuthor > 0) {
       const own = await nextOwnTopic(pool, tried);
       if (!own) break;
       tried.push(own.id);
-      if (await write(asDraftTopic(config, own))) await markTopicUsed(pool, own.id);
+      if (!(await write(asDraftTopic(config, own), true))) continue;
+      await markTopicUsed(pool, own.id);
+      forAuthor -= 1;
+      const left = await aboutTopicsLeft(pool);
+      if (own.kind === 'about' && left <= TOPICS_WARNING) {
+        await tellAdmin(
+          config,
+          `🤖 Тем про вас осталось: ${left}. Добавьте новые в настройках: ${config.publicBaseUrl}/settings`,
+          fetchImpl
+        ).catch((error) => console.error('Агент: предупреждение о темах не ушло:', error.message));
+      }
     }
 
     const newsCount = count - made;
@@ -117,7 +133,9 @@ export function makeAgentCollect(config, pool, queue, texts, { fetchImpl = fetch
       await tellAdmin(config, `🤖 Агент не смог выбрать темы: ${error.message}`, fetchImpl);
       throw error;
     }
-    for (const { item } of picks) await write(item);
+    for (const { item } of picks) {
+      if (await write(item, forAuthor > 0)) forAuthor -= 1;
+    }
     return { drafts: made };
   };
 }
@@ -263,6 +281,20 @@ export function makeAgentRender(config, pool, { tts, speech = null, texts = null
         });
         await moveDraft(pool, shortId, { from: ['rendering'], to: 'rendering', fields: { script } });
         draft = await getDraft(pool, shortId);
+      }
+      // Ролик за автором: сначала сценарий, собирать будем из его записи.
+      if (needsRecording(draft)) {
+        await pool.query(
+          'UPDATE shorts SET title = $2, description = $3, hashtags = $4::text[] WHERE id = $1',
+          [shortId, draft.script.title, withSource(draft.script.description, draft.topic), draft.script.hashtags ?? []]
+        );
+        const scriptMessage = await tellAdmin(config, scriptText(draft), fetchImpl, scriptKeyboard(shortId));
+        await moveDraft(pool, shortId, {
+          from: ['rendering'],
+          to: 'script',
+          fields: { botMessageId: scriptMessage, error: null }
+        });
+        return { script: true };
       }
       const relative = `${dir}/vertical.mp4`;
       const output = mediaPath(config, relative);

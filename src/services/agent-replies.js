@@ -9,7 +9,7 @@
 // Кнопки остаются под черновиком, пока он не выложен или не выброшен: автор
 // мог нажать «Надиктую сам», передумать и нажать «Выложить» как есть.
 // Вызывается из src/routes/telegram-bot.js.
-import { parseButton, isAdmin, answerButton, tellAdmin, backdropKeyboard, closeDraftMessage, draftCaption, ACTIONS } from './agent-bot.js';
+import { parseButton, isAdmin, answerButton, tellAdmin, backdropKeyboard, closeDraft, ACTIONS } from './agent-bot.js';
 import {
   BACKDROP_LIMIT,
   addBackdrop,
@@ -18,7 +18,7 @@ import {
   useBackdrops
 } from './agent-backdrops.js';
 import { endingFor } from './voice-archive.js';
-import { getDraft, moveDraft, draftWaitingFor, OPEN_STATES } from './shorts-agent.js';
+import { getDraft, moveDraft, draftWaitingFor, needsRecording, OPEN_STATES } from './shorts-agent.js';
 import { addJob, JOBS } from '../queue.js';
 
 // Сколько Telegram отдаёт боту через облачный Bot API. Больше — только через
@@ -47,6 +47,31 @@ function photoOf(message) {
   return IMAGE_FILES.includes(message.document?.mime_type) ? message.document : null;
 }
 
+/** После кадров нужен голос: ролик за автором, а надиктованного ещё нет. */
+const voiceNext = (draft) => draft.byAuthor && draft.voice !== 'author';
+
+/** Просит голосовое. fields — что ещё поменять у черновика этим же шагом. */
+async function askVoice(config, pool, draft, fields, fetchImpl) {
+  // Есть сохранённая концовка — диктовать её заново незачем.
+  const ending = await endingFor(pool, draft.topic);
+  const script = { ...draft.script, savedEnding: ending?.id ?? null };
+  const moved = await moveDraft(pool, draft.shortId, {
+    from: OPEN_STATES,
+    to: 'voice_wait',
+    fields: { ...fields, script }
+  });
+  if (!moved) return false;
+  const sentences = draft.script.sentences ?? [];
+  const text = (ending ? sentences.slice(0, -1) : sentences).join(' ');
+  await tellAdmin(
+    config,
+    `🎙 Пришлите голосовое, до минуты. Начинайте сразу с первой фразы:\n\n${text}` +
+      (ending ? `\n\nКонцовку не читайте, добавлю сохранённую: «${ending.text}»` : ''),
+    fetchImpl
+  );
+  return true;
+}
+
 async function onButton(config, pool, queue, query, fetchImpl) {
   const button = parseButton(query.data);
   if (!button) return false;
@@ -60,6 +85,10 @@ async function onButton(config, pool, queue, query, fetchImpl) {
   if (!draft) return closed().then(() => true);
 
   if (button.action === ACTIONS.publish) {
+    if (needsRecording(draft)) {
+      await answerButton(config, query.id, 'Сначала запишите этот ролик', fetchImpl);
+      return true;
+    }
     if (!(await moveDraft(pool, draft.shortId, { from: OPEN_STATES, to: 'published' }))) return closed().then(() => true);
     await addJob(queue, JOBS.agentPublish, { shortId: draft.shortId });
     await answerButton(config, query.id, 'Выкладываю', fetchImpl);
@@ -68,33 +97,14 @@ async function onButton(config, pool, queue, query, fetchImpl) {
 
   if (button.action === ACTIONS.reject) {
     if (!(await moveDraft(pool, draft.shortId, { from: OPEN_STATES, to: 'rejected' }))) return closed().then(() => true);
-    await closeDraftMessage(
-      config,
-      {
-        messageId: draft.botMessageId,
-        caption: draftCaption({ ...draft.script, topic: draft.topic }),
-        outcome: '🗑 Выброшено'
-      },
-      fetchImpl
-    );
+    await closeDraft(config, draft, '🗑 Выброшено', fetchImpl);
     await answerButton(config, query.id, 'Выброшено', fetchImpl);
     return true;
   }
 
   if (button.action === ACTIONS.voice) {
-    // Есть сохранённая концовка — диктовать её заново незачем.
-    const ending = await endingFor(pool, draft.topic);
-    const fields = { script: { ...draft.script, savedEnding: ending?.id ?? null } };
-    if (!(await moveDraft(pool, draft.shortId, { from: OPEN_STATES, to: 'voice_wait', fields }))) return closed().then(() => true);
+    if (!(await askVoice(config, pool, draft, {}, fetchImpl))) return closed().then(() => true);
     await answerButton(config, query.id, '', fetchImpl);
-    const sentences = draft.script.sentences ?? [];
-    const text = (ending ? sentences.slice(0, -1) : sentences).join(' ');
-    await tellAdmin(
-      config,
-      `🎙 Пришлите голосовое — прочитайте текст ролика своими словами, до минуты:\n\n${text}` +
-        (ending ? `\n\nКонцовку не читайте, добавлю сохранённую: «${ending.text}»` : ''),
-      fetchImpl
-    );
     return true;
   }
 
@@ -103,8 +113,8 @@ async function onButton(config, pool, queue, query, fetchImpl) {
     await answerButton(config, query.id, '', fetchImpl);
     await tellAdmin(
       config,
-      '🎥 Снимите вертикальное видео по этому тексту — своими словами, до минуты — и пришлите сюда. ' +
-        'Лучше файлом (скрепка → Файл): так Telegram его не пережмёт. Титры и логотип наложу сам.\n\n' +
+      '🎥 Снимите вертикальное видео по этому тексту, до минуты, и пришлите сюда. Начинайте сразу с первой фразы, ' +
+        'лицо крупно, свет спереди. Лучше файлом (скрепка → Файл): так Telegram его не пережмёт. Титры и логотип наложу сам.\n\n' +
         (draft.script.sentences ?? []).join(' '),
       fetchImpl
     );
@@ -118,10 +128,12 @@ async function onButton(config, pool, queue, query, fetchImpl) {
     await tellAdmin(
       config,
       `🖼 Пришлите фото и видео для фона, до ${BACKDROP_LIMIT} штук: они разделят ролик поровну в том же порядке. ` +
-        'Лучше вертикальные и обычным видео, не файлом. Звук из видео уберу, голос останется прежним. ' +
-        'Когда пришлёте всё, нажмите «Собрать».',
+        'Лучше вертикальные и обычным видео, не файлом. Звук из видео уберу. ' +
+        (voiceNext(draft)
+          ? 'Когда пришлёте всё, нажмите «Дальше: голос», и надиктуете текст.'
+          : 'Голос останется прежним. Когда пришлёте всё, нажмите «Собрать».'),
       fetchImpl,
-      backdropKeyboard(draft.shortId)
+      backdropKeyboard(draft.shortId, voiceNext(draft))
     );
     return true;
   }
@@ -132,6 +144,14 @@ async function onButton(config, pool, queue, query, fetchImpl) {
     if (plain) await dropBackdrops(pool, draft.shortId);
     else if (!(await useBackdrops(pool, draft.shortId))) {
       await answerButton(config, query.id, 'Сначала пришлите фото или видео', fetchImpl);
+      return true;
+    }
+    if (voiceNext(draft)) {
+      // Прежний вариант «в кадре» закрываем: дальше ролик будет другим.
+      if (!needsRecording(draft)) await closeDraft(config, draft, '🖼 Делаем с вашими кадрами', fetchImpl);
+      const fields = needsRecording(draft) ? {} : { voice: 'synth', authorFileId: null, botMessageId: null };
+      if (!(await askVoice(config, pool, draft, fields, fetchImpl))) return closed().then(() => true);
+      await answerButton(config, query.id, '', fetchImpl);
       return true;
     }
     const moved = await rebuild(
@@ -147,6 +167,20 @@ async function onButton(config, pool, queue, query, fetchImpl) {
         outcome: plain ? '🎬 Возвращаю обычный фон' : '🖼 Собираю с вашим фоном',
         rewrite: false
       },
+      fetchImpl
+    );
+    await answerButton(config, query.id, moved ? 'Собираю, пришлю через пару минут' : 'Уже собираю', fetchImpl);
+    return true;
+  }
+
+  if (button.action === ACTIONS.synth) {
+    if (!needsRecording(draft) || !OPEN_STATES.includes(draft.state)) return closed().then(() => true);
+    const moved = await rebuild(
+      config,
+      pool,
+      queue,
+      draft,
+      { to: 'rendering', fields: { byAuthor: false }, outcome: '🤖 Озвучиваю сам', rewrite: false },
       fetchImpl
     );
     await answerButton(config, query.id, moved ? 'Собираю, пришлю через пару минут' : 'Уже собираю', fetchImpl);
@@ -170,11 +204,7 @@ async function onButton(config, pool, queue, query, fetchImpl) {
 async function rebuild(config, pool, queue, draft, { to, fields, outcome, rewrite }, fetchImpl) {
   const moved = await moveDraft(pool, draft.shortId, { from: [draft.state], to, fields });
   if (!moved) return false;
-  await closeDraftMessage(
-    config,
-    { messageId: draft.botMessageId, caption: draftCaption({ ...draft.script, topic: draft.topic }), outcome },
-    fetchImpl
-  );
+  await closeDraft(config, draft, outcome, fetchImpl);
   await addJob(queue, JOBS.agentRender, { shortId: draft.shortId, rewrite });
   return true;
 }
@@ -205,16 +235,17 @@ async function onMessage(config, pool, queue, message, fetchImpl) {
         kind: video ? 'video' : 'photo',
         fileId: (video ?? photo).file_id
       });
+      const go = voiceNext(draft) ? 'Дальше: голос' : 'Собрать';
       if (first) {
         await tellAdmin(
           config,
           full
-            ? `🖼 Уже ${count} кадров, больше не возьму. Нажмите «Собрать».`
+            ? `🖼 Уже ${count} кадров, больше не возьму. Нажмите «${go}».`
             : message.media_group_id
-              ? '🖼 Альбом принял. Пришлите ещё или нажмите «Собрать».'
-              : `🖼 Кадр принят, всего ${count}. Пришлите ещё или нажмите «Собрать».`,
+              ? `🖼 Альбом принял. Пришлите ещё или нажмите «${go}».`
+              : `🖼 Кадр принят, всего ${count}. Пришлите ещё или нажмите «${go}».`,
           fetchImpl,
-          backdropKeyboard(draft.shortId)
+          backdropKeyboard(draft.shortId, voiceNext(draft))
         );
       }
       return true;

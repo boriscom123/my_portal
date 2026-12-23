@@ -20,6 +20,7 @@ import {
   buildPickPrompt,
   parsePickResponse,
   buildScriptPrompt,
+  openingProblem,
   parseScriptResponse,
   PICK_SCHEMA,
   SCRIPT_SCHEMA
@@ -611,8 +612,16 @@ export function createTexts(config, fetchImpl = fetch) {
 
     /** Агент роликов: сценарий по новости, с поправкой автора, если она есть. */
     async writeShortScript(topic, options = {}) {
-      const { body, model: name } = await ask(buildScriptPrompt(topic, options), SCRIPT_SCHEMA);
-      return { ...parseScriptResponse(body), model: name };
+      const write = async (extra) => {
+        const { body, model: name } = await ask(buildScriptPrompt(topic, extra), SCRIPT_SCHEMA);
+        return { ...parseScriptResponse(body), model: name };
+      };
+      const script = await write(options);
+      const problem = openingProblem(script.sentences);
+      if (!problem) return script;
+      // Вторая попытка одна: слабое начало хуже острого, но лучше, чем без ролика.
+      const instruction = [options.instruction, problem].filter(Boolean).join('. ');
+      return write({ instruction, previous: script }).catch(() => script);
     },
 
     async suggestCoverPrompt(lesson) {

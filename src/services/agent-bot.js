@@ -9,6 +9,7 @@
 // только от автора: его Telegram-номер записан в ADMIN_IDENTITIES.
 // Вызывается из src/jobs/agent-*.js и src/routes/telegram-bot.js.
 import { readFile, writeFile } from 'node:fs/promises';
+import { needsRecording } from './shorts-agent.js';
 import { botMethod } from './platforms/telegram-channel.js';
 
 // Приставка данных кнопки. По ней обработчик отличает кнопки агента от любых
@@ -22,6 +23,7 @@ export const ACTIONS = {
   backdrop: 'backdrop',
   build: 'build',
   plain: 'plain',
+  synth: 'synth',
   redo: 'redo',
   reject: 'reject'
 };
@@ -47,7 +49,7 @@ export function buttonData(action, shortId) {
 
 /** Разбирает данные кнопки; null — кнопка не агента или испорчена. */
 export function parseButton(data) {
-  const match = /^agent:(publish|voice|film|backdrop|build|plain|redo|reject):(\d+)$/.exec(String(data ?? ''));
+  const match = /^agent:(publish|voice|film|backdrop|build|plain|synth|redo|reject):(\d+)$/.exec(String(data ?? ''));
   return match ? { action: match[1], shortId: Number(match[2]) } : null;
 }
 
@@ -73,8 +75,48 @@ export function draftKeyboard(shortId) {
   };
 }
 
+/** Кнопки под сценарием, который автор записывает сам. */
+export function scriptKeyboard(shortId) {
+  return {
+    inline_keyboard: [
+      [{ text: '🎥 Сниму себя', callback_data: buttonData(ACTIONS.film, shortId) }],
+      [
+        { text: '🎙 Надиктую', callback_data: buttonData(ACTIONS.voice, shortId) },
+        { text: '🖼 Надиктую + кадры', callback_data: buttonData(ACTIONS.backdrop, shortId) }
+      ],
+      [
+        { text: '🔁 Другой сценарий', callback_data: buttonData(ACTIONS.redo, shortId) },
+        { text: '🤖 Озвучь за меня', callback_data: buttonData(ACTIONS.synth, shortId) }
+      ],
+      [{ text: '🗑 Выбросить', callback_data: buttonData(ACTIONS.reject, shortId) }]
+    ]
+  };
+}
+
+/** Сценарий для записи: по фразе в строке, чтобы читать с телефона. */
+export function scriptText({ script }) {
+  const sentences = script.sentences ?? [];
+  // Вслух человек читает около двух с половиной слов в секунду.
+  const seconds = Math.round(sentences.join(' ').split(/\s+/).length / 2.5);
+  return `🎬 Ваш ролик на сегодня: ${script.title}
+
+Начинайте сразу с первой фразы, без приветствия. Выйдет около ${seconds} секунд.
+
+${sentences.join('\n\n')}
+
+На экране будет: ${script.headline || script.title}`.slice(0, 3900);
+}
+
 /** Кнопки, пока автор присылает кадры для фона. */
-export function backdropKeyboard(shortId) {
+export function backdropKeyboard(shortId, voiceNext = false) {
+  if (voiceNext) {
+    return {
+      inline_keyboard: [
+        [{ text: '➡️ Дальше: голос', callback_data: buttonData(ACTIONS.build, shortId) }],
+        [{ text: 'Без своих кадров', callback_data: buttonData(ACTIONS.plain, shortId) }]
+      ]
+    };
+  }
   return {
     inline_keyboard: [
       [{ text: '🎬 Собрать', callback_data: buttonData(ACTIONS.build, shortId) }],
@@ -167,6 +209,26 @@ export async function closeDraftMessage(config, { messageId, caption, outcome },
   } catch (error) {
     console.error('Агент: кнопки с черновика не снялись:', error.message);
   }
+}
+
+/**
+ * Закрывает последнее сообщение черновика: у ролика правится подпись, у
+ * сценария — текст.
+ */
+export async function closeDraft(config, draft, outcome, fetchImpl = fetch) {
+  if (!needsRecording(draft)) {
+    const caption = draftCaption({ ...draft.script, topic: draft.topic });
+    await closeDraftMessage(config, { messageId: draft.botMessageId, caption, outcome }, fetchImpl);
+    return;
+  }
+  if (!draft.botMessageId) return;
+  const text = `${outcome}\n\n${scriptText(draft)}`;
+  await call(
+    config,
+    'editMessageText',
+    { chat_id: adminChatId(config), message_id: draft.botMessageId, text },
+    fetchImpl
+  ).catch((error) => console.error('Агент: кнопки со сценария не снялись:', error.message));
 }
 
 /** Гасит «часики» на нажатой кнопке и, если надо, показывает короткую надпись. */
