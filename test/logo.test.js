@@ -42,3 +42,12 @@ test('ролик автора приводится к 1080×1920 обрезко�
   assert.match(graph, /scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920/);
   assert.match(graph, /Alignment=2/, 'титры внизу: в середине кадра лицо автора');
 });
+
+test('у ролика агента знак и титры помещаются в квадратный предпросмотр', () => {
+  const args = ffmpegArgsForAgentVideo({ audio: 'a.wav', subtitles: 'a.srt', headlineFile: 'h.txt', durationSeconds: 5, output: 'b.mp4' });
+  const graph = args[args.indexOf('-filter_complex') + 1];
+  // Квадрат из середины кадра 9:16 теряет сверху и снизу по 21,9%.
+  const cut = (1 - 9 / 16) / 2;
+  assert.ok(Number(/overlay=.*y=H\*([\d.]+)/.exec(graph)[1]) > cut, 'знак срезан сверху');
+  assert.ok(Number(/MarginV=(\d+)/.exec(graph)[1]) / 288 > cut, 'титры срезаны снизу');
+});

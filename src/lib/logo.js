@@ -19,6 +19,13 @@ const WIDTH_SHARE = 0.62;
 // прежних пяти процентах от знака в ленте оставалась одна нижняя строка.
 const TOP_SHARE = 0.15;
 
+/**
+ * Место знака в роликах агента: крупнее и ближе к центру. Предпросмотр
+ * показывает и вовсе квадрат из середины кадра — сверху пропадает 22%. В
+ * роликах с человеком в кадре так низко нельзя: знак лёг бы на лицо.
+ */
+export const AGENT_LOGO = { width: 0.74, top: 0.235 };
+
 function escapePath(file) {
   return String(file).replace(/([\\':,[\]])/g, '\\$1');
 }
@@ -30,13 +37,15 @@ function escapePath(file) {
  *
  * input и output — метки входа и выхода: в -vf это [in] и [out], в
  * -filter_complex — номер потока вроде [0:v] и своя метка.
+ * place — доли ширины и отступа, если место знака не обычное.
  */
-export function withLogo(chain, { input = '[in]', output = '[out]', logo = LOGO_PATH } = {}) {
+export function withLogo(chain, { input = '[in]', output = '[out]', logo = LOGO_PATH, place = {} } = {}) {
+  const { width = WIDTH_SHARE, top = TOP_SHARE } = place;
   const base = chain ? `${input}${chain},split[base][size]` : `${input}split[base][size]`;
   return [
     base,
     `movie=${escapePath(logo)}[raw]`,
-    `[raw][size]scale=w=rw*${WIDTH_SHARE}:h=-1[logo]`,
-    `[base][logo]overlay=x=(W-w)/2:y=H*${TOP_SHARE}${output}`
+    `[raw][size]scale=w=rw*${width}:h=-1[logo]`,
+    `[base][logo]overlay=x=(W-w)/2:y=H*${top}${output}`
   ].join(';');
 }

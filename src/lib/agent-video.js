@@ -9,7 +9,7 @@
 // видео без пересжатия с потерями.
 // Здесь же — сборка из видео, которое снял сам автор («Сниму сам»).
 // Вызывается из src/jobs/agent.js.
-import { withLogo } from './logo.js';
+import { AGENT_LOGO, withLogo } from './logo.js';
 import { subtitlesFilter } from './ffmpeg.js';
 
 export const FRAME = { width: 1080, height: 1920, fps: 30 };
@@ -91,18 +91,19 @@ export function ffmpegArgsForAgentVideo({ audio, subtitles, headlineFile, durati
     'format=yuv420p',
     // Заголовок — под логотипом, крупно, первые секунды.
     `drawtext=fontfile=${FONT_BOLD}:textfile=${escapePath(headlineFile)}:fontsize=84:` +
-      'fontcolor=white:line_spacing=18:text_align=center:x=(w-text_w)/2:y=h*0.315:' +
+      'fontcolor=white:line_spacing=18:text_align=center:x=(w-text_w)/2:y=h*0.39:' +
       'box=1:boxcolor=0x000000@0.35:boxborderw=28:' +
       `enable='lt(t\\,${HEADLINE_SECONDS})'`,
     // Титры чуть ниже середины: выше стоят логотип и заголовок, а в самом низу
     // их закрыли бы кнопки площадок. Alignment=2 — от нижнего края, MarginV —
-    // отступ от него в долях условной высоты 288: 85 — это 30% кадра.
+    // отступ от него в долях условной высоты 288: 68 — это 24% кадра. Ниже нельзя:
+    // квадратный предпросмотр срезает снизу 22%.
     `subtitles=${escapePath(subtitles)}:force_style='FontName=DejaVu Sans,Bold=1,Fontsize=13,` +
-      "PrimaryColour=&HFFFFFF,OutlineColour=&H000000,Outline=1.4,Shadow=0,Alignment=2,MarginV=85,MarginL=20,MarginR=20'"
+      "PrimaryColour=&HFFFFFF,OutlineColour=&H000000,Outline=1.4,Shadow=0,Alignment=2,MarginV=68,MarginL=20,MarginR=20'"
   ].join(',');
   // Логотип — всё время: ролик, пересланный без подписи, всё равно говорит,
   // откуда он. Он и заменил прежнюю строку с именем канала внизу кадра.
-  const video = withLogo(chain, { input: '[0:v]', output: '[v]' });
+  const video = withLogo(chain, { input: '[0:v]', output: '[v]', place: AGENT_LOGO });
 
   return [
     '-hide_banner',
