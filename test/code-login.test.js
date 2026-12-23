@@ -37,15 +37,22 @@ async function withLogin(run, replies = answers) {
     await withServer(app, async (base) => {
       const get = (url, cookie = '', headers = {}) =>
         fetch(base + url, { redirect: 'manual', headers: { Cookie: cookie, Accept: 'text/html', ...headers } });
+      const post = (url, cookie) => fetch(base + url, { method: 'POST', redirect: 'manual', headers: { Cookie: cookie } });
       const cookiesOf = (res) => res.headers.getSetCookie().map((line) => line.split(';')[0]).join('; ');
       /** Весь путь: кнопка, экран согласия, возврат. */
-      const login = async (name, { cookie = '', query = '' } = {}) => {
+      const login = async (name, { cookie = '', query = '', answer = '' } = {}) => {
         const start = await get(`/api/auth/${name}`, cookie);
         const consent = new URL(start.headers.get('location'));
         const back = `/api/auth/${name}/callback?code=C&device_id=D&state=${consent.searchParams.get('state')}${query}`;
-        return { consent, back, flow: cookiesOf(start), done: await get(back, `${cookie}; ${cookiesOf(start)}`) };
+        const flow = cookiesOf(start);
+        let done = await get(back, `${cookie}; ${flow}`);
+        const asked = done.headers.get('location') === '/login/new';
+        const waiting = cookiesOf(done);
+        // Незнакомого спрашивают; answer — какую кнопку он нажал.
+        if (asked && answer !== null) done = await post(`/api/auth/new${answer}`, `${cookie}; ${waiting}`);
+        return { consent, back, flow, done, asked, waiting };
       };
-      await run({ pool, calls, get, login, cookiesOf });
+      await run({ pool, calls, get, post, login, cookiesOf });
     });
   });
 }
@@ -54,7 +61,7 @@ test('Яндекс и VK заводят человека с именем и ав
   await withLogin(async ({ pool, calls, login, cookiesOf }) => {
     const yandex = await login('yandex');
     assert.equal(yandex.consent.searchParams.get('redirect_uri'), 'https://portal.example/api/auth/yandex/callback');
-    assert.equal(yandex.done.status, 302);
+    assert.equal(yandex.done.status, 303);
     assert.match(cookiesOf(yandex.done), /portal_session=ey/);
     assert.equal(calls[0].body.client_secret, 'ya-secret');
     assert.equal(calls[1].headers.Authorization, 'OAuth T');
@@ -119,5 +126,47 @@ test('после входа человек возвращается на сво�
     assert.equal((await login('vk', { cookie: cookiesOf(fromLesson) })).done.headers.get('location'), '/lessons/one');
     assert.equal(cookiesOf(await get('/login', '', { Referer: 'https://evil.ru/x' })), '');
     assert.equal((await login('vk')).done.headers.get('location'), '/');
+  });
+});
+
+test('незнакомый способ сначала спрашивает и сам аккаунтов не заводит', skipWithoutDb, async () => {
+  await withLogin(async ({ pool, get, post, login, cookiesOf }) => {
+    const people = async () => (await pool.query('SELECT count(*)::int AS n FROM users')).rows[0].n;
+    const first = await login('yandex', { answer: null });
+    assert.ok(first.asked);
+    assert.doesNotMatch(first.waiting, /portal_session=ey/);
+    assert.equal(await people(), 0);
+    assert.match(await (await get('/login/new', first.waiting)).text(), /Вы здесь впервые[\s\S]*Анна Я/);
+    assert.equal((await get('/login/new')).headers.get('location'), '/login');
+    assert.equal((await post('/api/auth/new', '')).headers.get('location'), '/login');
+    assert.equal(await people(), 0);
+
+    // Прежний аккаунт — через VK, новый способ — Яндекс.
+    await login('vk');
+    // Не сказал «уже есть» — чужой незаконченный вход к нему не цепляется.
+    await login('vk', { cookie: first.waiting });
+    const links = async () => (await pool.query('SELECT provider FROM identities ORDER BY 1')).rows.map((r) => r.provider);
+    assert.deepEqual(await links(), ['vk']);
+
+    const existing = await post('/api/auth/new/existing', first.waiting);
+    assert.equal(existing.headers.get('location'), '/login');
+    const attach = cookiesOf(existing);
+    assert.match(await (await get('/login', attach)).text(), /Яндекс\s+\(Анна Я\) привяжется/);
+    const { done } = await login('vk', { cookie: attach });
+    assert.deepEqual(await links(), ['vk', 'yandex']);
+    assert.equal(await people(), 1, 'лишнего аккаунта нет');
+    assert.equal((await login('yandex')).asked, false, 'дальше спрашивать нечего');
+
+    const session = /portal_session=[^;]+/.exec(cookiesOf(done))[0];
+    const settings = await (await get('/settings', session)).text();
+    assert.match(settings, /Способы входа[\s\S]*Яндекс<\/span>\s*<span class="badge">Привязан/);
+    assert.doesNotMatch(await (await get('/settings')).text(), /Способы входа/);
+  });
+});
+
+test('кука удалённого аккаунта не ломает вход', skipWithoutDb, async () => {
+  await withLogin(async ({ login }) => {
+    const cookie = `portal_session=${signSession({ userId: 999, role: 'user' }, SECRET)}`;
+    assert.ok((await login('vk', { cookie, answer: null })).asked);
   });
 });

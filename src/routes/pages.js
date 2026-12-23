@@ -3,7 +3,9 @@
 // Подключается в src/app.js после маршрутов API.
 import { Router } from 'express';
 import { rememberReturnPath } from '../lib/return-path.js';
-import { loginPage } from '../views/login.js';
+import { forgetNewcomer, readNewcomer } from '../lib/newcomer.js';
+import { providerReady } from '../lib/code-oauth.js';
+import { loginPage, newcomerPage } from '../views/login.js';
 import { stubPage } from '../views/stub.js';
 import { offlinePage } from '../views/offline.js';
 import { telegramReturnPage } from '../views/telegram-return.js';
@@ -821,6 +823,26 @@ export function pageRoutes(config, pool) {
           })()
         : null;
 
+    const { rows: links } = user
+      ? await pool.query('SELECT provider FROM identities WHERE user_id = $1', [req.user.id])
+      : { rows: [] };
+    const linked = new Set(links.map((link) => link.provider));
+    const loginWays = [
+      { title: 'Google', href: '/api/auth/google', linked: linked.has('google'), ready: Boolean(config.google?.clientId) },
+      {
+        title: 'Telegram',
+        href: '/api/auth/telegram',
+        linked: linked.has('tg_widget'),
+        ready: Boolean(config.telegram?.botId)
+      },
+      ...[['yandex', 'Яндекс'], ['vk', 'VK']].map(([name, title]) => ({
+        title,
+        href: `/api/auth/${name}`,
+        linked: linked.has(name),
+        ready: providerReady(config, name)
+      }))
+    ].filter((way) => way.linked || way.ready);
+
     // Проекты и серии — только автору: зрителю эти разделы не показываются.
     const isAuthor = user?.role === 'admin';
     const projects = isAuthor ? await listProjects(pool) : [];
@@ -834,6 +856,7 @@ export function pageRoutes(config, pool) {
 
     res.type('html').send(
       settingsPage({
+        loginWays,
         config,
         user,
         youtube,
@@ -896,7 +919,18 @@ export function pageRoutes(config, pool) {
   router.get('/login', async (req, res) => {
     const user = await currentUser(pool, req);
     rememberReturnPath(req, res, config);
-    res.type('html').send(loginPage({ config, user }));
+    res.type('html').send(loginPage({ config, user, newcomer: readNewcomer(req, config) }));
+  });
+
+  router.get('/login/new', (req, res) => {
+    const waiting = readNewcomer(req, config);
+    if (!waiting) {
+      forgetNewcomer(res);
+      res.redirect('/login');
+      return;
+    }
+    res.set('Cache-Control', 'private, no-store');
+    res.type('html').send(newcomerPage({ config, profile: waiting.profile }));
   });
 
   return router;

@@ -180,6 +180,7 @@ function agentBlock({ settings, voices, botUsername, hasChat, recent, topics = [
 export function settingsPage({
   config,
   user,
+  loginWays = [],
   youtube = null,
   channels = [],
   shortPlatforms = [],
@@ -233,6 +234,23 @@ export function settingsPage({
       : '<p class="hint">Уведомления приходят вошедшим: <a href="/login">войдите</a>, чтобы включить.</p>'
   }
 </details>
+
+${
+  user
+    ? `<details class="card settings-block" data-block="login" open>
+  <summary><h2>Способы входа</h2></summary>
+  <p class="hint">Привяжите второй способ: если первый станет недоступен, аккаунт не потеряется.</p>
+  <ul class="settings-list">
+    ${loginWays
+      .map(
+        (way) => `<li class="form-row"><span>${way.title}</span>
+      ${way.linked ? '<span class="badge">Привязан</span>' : `<a class="button" href="${way.href}">Привязать</a>`}</li>`
+      )
+      .join('\n    ')}
+  </ul>
+</details>`
+    : ''
+}
 
 ${
   user?.role === 'admin'

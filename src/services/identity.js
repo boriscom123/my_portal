@@ -11,7 +11,8 @@
  * Три случая, в порядке проверки:
  *   1. привязка найдена — входим под её пользователем;
  *   2. привязки нет, но человек уже вошёл — привязываем к нему;
- *   3. иначе — заводим нового.
+ *   3. иначе — заводим нового. С allowCreate = false вместо этого вернётся
+ *      { unknown: true }: сначала человека спросят, впервые ли он здесь.
  *
  * Возвращает { userId, role, created, conflict }. conflict — попытка привязать
  * к себе аккаунт провайдера, уже занятый другим человеком: входим под
@@ -25,7 +26,8 @@ export async function resolveIdentity(
     displayName,
     avatarUrl = null,
     currentUserId = null,
-    adminIdentities = []
+    adminIdentities = [],
+    allowCreate = true
   }
 ) {
   const listed = (link) =>
@@ -67,8 +69,12 @@ export async function resolveIdentity(
       };
     }
 
-    // Случай 2: новый способ входа у уже вошедшего человека.
-    if (currentUserId !== null) {
+    // Случай 2: новый способ входа у уже вошедшего человека. Кука могла
+    // пережить удалённый аккаунт — тогда человек для нас гость.
+    const current = currentUserId
+      ? await client.query('SELECT 1 FROM users WHERE id = $1', [currentUserId])
+      : { rowCount: 0 };
+    if (current.rowCount > 0) {
       await client.query(
         'INSERT INTO identities (user_id, provider, external_id) VALUES ($1, $2, $3)',
         [currentUserId, provider, String(externalId)]
@@ -76,17 +82,21 @@ export async function resolveIdentity(
       if (isAdmin) {
         await client.query('UPDATE users SET role = $1 WHERE id = $2', [role, currentUserId]);
       }
-      const current = await client.query('SELECT role FROM users WHERE id = $1', [currentUserId]);
+      const updated = await client.query('SELECT role FROM users WHERE id = $1', [currentUserId]);
       await client.query('COMMIT');
       return {
         userId: Number(currentUserId),
-        role: current.rows[0].role,
+        role: updated.rows[0].role,
         created: false,
         conflict: false
       };
     }
 
     // Случай 3: новый человек.
+    if (!allowCreate) {
+      await client.query('COMMIT');
+      return { unknown: true };
+    }
     const created = await client.query(
       'INSERT INTO users (display_name, avatar_url, role) VALUES ($1, $2, $3) RETURNING id',
       [displayName || 'Гость', avatarUrl, role]

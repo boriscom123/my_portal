@@ -214,6 +214,7 @@ test('блоки настроек сворачиваются, и браузер 
   assert.deepEqual(blocks, [
     'appearance',
     'notifications',
+    'login',
     'author',
     'projects',
     'series',

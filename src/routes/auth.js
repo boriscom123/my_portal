@@ -13,8 +13,10 @@ import {
   providerReady,
   startCodeLogin
 } from '../lib/code-oauth.js';
-import { takeReturnPath } from '../lib/return-path.js';
+import { forgetNewcomer, readNewcomer, rememberNewcomer } from '../lib/newcomer.js';
+import { rememberReturnPath, takeReturnPath } from '../lib/return-path.js';
 import { resolveIdentity } from '../services/identity.js';
+import { telegramLoginUrl } from '../views/login.js';
 import { SESSION_COOKIE, parseCookies, sessionCookieOptions } from '../middleware/session.js';
 import { PublicError } from '../middleware/errors.js';
 
@@ -41,9 +43,66 @@ const flowCookie = () => ({ ...sessionCookieOptions(), maxAge: STATE_TTL_SECONDS
 export function authRoutes(config, pool, fetchImpl = fetch) {
   const router = Router();
 
+  /**
+   * Конец любого входа. Знакомого впускает, незнакомого отправляет на вопрос
+   * «Вы здесь впервые?». Возвращает, куда вести человека дальше.
+   */
+  async function enter(req, res, profile, currentUserId, allowCreate = false) {
+    const { adminIdentities } = config;
+    let result = await resolveIdentity(pool, {
+      ...profile,
+      currentUserId: currentUserId ?? null,
+      adminIdentities,
+      allowCreate
+    });
+    if (result.unknown) {
+      rememberNewcomer(res, config, profile);
+      return { next: '/login/new' };
+    }
+    // Сказал «аккаунт уже есть» и вошёл прежним способом — привязываем новый.
+    const waiting = readNewcomer(req, config);
+    if (waiting?.attach) {
+      const attached = await resolveIdentity(pool, {
+        ...waiting.profile,
+        currentUserId: result.userId,
+        adminIdentities
+      });
+      // Пока человек входил, этот способ мог занять кто-то другой.
+      if (!attached.conflict) result = attached;
+    }
+    forgetNewcomer(res);
+    const token = completeLogin(res, result, config);
+    return { token, conflict: result.conflict, next: takeReturnPath(req, res) };
+  }
+
+  // «Да, я здесь впервые»: только теперь появляется аккаунт.
+  router.post('/new', async (req, res) => {
+    const waiting = readNewcomer(req, config);
+    if (!waiting) {
+      res.redirect(303, '/login');
+      return;
+    }
+    const { next } = await enter(req, res, waiting.profile, null, true);
+    res.redirect(303, next);
+  });
+
+  // «Нет, у меня уже есть»: ждём входа прежним способом.
+  router.post('/new/existing', (req, res) => {
+    const waiting = readNewcomer(req, config);
+    if (waiting) rememberNewcomer(res, config, waiting.profile, true);
+    res.redirect(303, '/login');
+  });
+
+  // Передумал привязывать.
+  router.post('/new/cancel', (req, res) => {
+    forgetNewcomer(res);
+    res.redirect(303, '/login');
+  });
+
   for (const name of CODE_PROVIDERS) {
     router.get(`/${name}`, (req, res) => {
       if (!providerReady(config, name)) throw new PublicError('Этот вход пока не настроен', 503);
+      rememberReturnPath(req, res, config);
       const { url, state, verifier } = startCodeLogin(config, name);
       const flow = { flow: name, state, verifier, currentUserId: req.user?.id ?? null };
       res.cookie(FLOW_COOKIE, signShortLived(flow, config.jwtSecret, STATE_TTL_SECONDS), flowCookie());
@@ -72,14 +131,8 @@ export function authRoutes(config, pool, fetchImpl = fetch) {
         },
         fetchImpl
       );
-      const result = await resolveIdentity(pool, {
-        provider: name,
-        ...profile,
-        currentUserId: flow.currentUserId,
-        adminIdentities: config.adminIdentities
-      });
-      completeLogin(res, result, config);
-      res.redirect(takeReturnPath(req, res));
+      const { next } = await enter(req, res, { provider: name, ...profile }, flow.currentUserId);
+      res.redirect(next);
     });
   }
 
@@ -87,6 +140,7 @@ export function authRoutes(config, pool, fetchImpl = fetch) {
   // — тогда возврат станет привязкой, а не вторым аккаунтом.
   router.get('/google', (req, res) => {
     if (!config.google.clientId) throw new PublicError('Вход через Google не настроен', 503);
+    rememberReturnPath(req, res, config);
     const state = signShortLived(
       { currentUserId: req.user?.id ?? null },
       config.jwtSecret,
@@ -113,14 +167,15 @@ export function authRoutes(config, pool, fetchImpl = fetch) {
       redirectUri: googleRedirectUri(config.publicBaseUrl)
     });
 
-    const result = await resolveIdentity(pool, {
-      provider: 'google',
-      ...profile,
-      currentUserId: state.currentUserId,
-      adminIdentities: config.adminIdentities
-    });
-    completeLogin(res, result, config);
-    res.redirect(takeReturnPath(req, res));
+    const { next } = await enter(req, res, { provider: 'google', ...profile }, state.currentUserId);
+    res.redirect(next);
+  });
+
+  // Привязка Telegram из настроек: запоминаем, куда вернуть, и уводим.
+  router.get('/telegram', (req, res) => {
+    if (!config.telegram.botId) throw new PublicError('Вход через Telegram не настроен', 503);
+    rememberReturnPath(req, res, config);
+    res.redirect(telegramLoginUrl(config));
   });
 
   // Виджет Telegram: данные приходят от клиента, доверие даёт только подпись.
@@ -129,16 +184,13 @@ export function authRoutes(config, pool, fetchImpl = fetch) {
       throw new PublicError('Подпись Telegram не сошлась', 401);
     }
     const data = req.body;
-    const result = await resolveIdentity(pool, {
+    const profile = {
       provider: 'tg_widget',
       externalId: String(data.id),
       displayName: [data.first_name, data.last_name].filter(Boolean).join(' ') || 'Пользователь',
-      avatarUrl: data.photo_url ?? null,
-      currentUserId: req.user?.id ?? null,
-      adminIdentities: config.adminIdentities
-    });
-    const token = completeLogin(res, result, config);
-    res.json({ token, conflict: result.conflict, next: takeReturnPath(req, res) });
+      avatarUrl: data.photo_url ?? null
+    };
+    res.json(await enter(req, res, profile, req.user?.id));
   });
 
   // Кто я. Единственный источник правды для клиента о текущем пользователе.

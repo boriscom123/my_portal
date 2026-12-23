@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { createApp, finalize } from '../src/app.js';
+import { resolveIdentity } from '../src/services/identity.js';
 import { requireUser } from '../src/middleware/guards.js';
 import { withServer } from './helpers/http.js';
 import { withTestDb, skipWithoutDb } from './helpers/db.js';
@@ -41,6 +42,11 @@ function sessionCookie(res) {
   return raw ? raw.split(';')[0] : null;
 }
 
+/** Человек, который здесь уже бывал: незнакомого сначала спросят. */
+async function addKnown(pool) {
+  await resolveIdentity(pool, { provider: 'tg_widget', externalId: '7', displayName: 'Пётр' });
+}
+
 async function signIn(base, data = freshWidgetData()) {
   return fetch(`${base}/api/auth/telegram`, {
     method: 'POST',
@@ -51,6 +57,7 @@ async function signIn(base, data = freshWidgetData()) {
 
 test('вход виджетом ставит куку, /me её читает', skipWithoutDb, async () => {
   await withTestDb(async (pool) => {
+    await addKnown(pool);
     const app = finalize(createApp({ config, pool }));
     await withServer(app, async (base) => {
       const login = await signIn(base);
@@ -69,6 +76,7 @@ test('вход виджетом ставит куку, /me её читает', s
 
 test('кука закрыта от скриптов и не ходит по http', skipWithoutDb, async () => {
   await withTestDb(async (pool) => {
+    await addKnown(pool);
     const app = finalize(createApp({ config, pool }));
     await withServer(app, async (base) => {
       const raw = (await signIn(base)).headers.getSetCookie().find((c) => c.startsWith('portal_session='));
@@ -111,6 +119,7 @@ test('гость на защищённом маршруте получает 401
 
 test('токен заголовком работает наравне с кукой', skipWithoutDb, async () => {
   await withTestDb(async (pool) => {
+    await addKnown(pool);
     const app = finalize(createApp({ config, pool }));
     await withServer(app, async (base) => {
       const { token } = await (await signIn(base)).json();
@@ -124,6 +133,7 @@ test('токен заголовком работает наравне с кук�
 
 test('выход гасит куку', skipWithoutDb, async () => {
   await withTestDb(async (pool) => {
+    await addKnown(pool);
     const app = finalize(createApp({ config, pool }));
     await withServer(app, async (base) => {
       const login = await signIn(base);

@@ -27,14 +27,14 @@ test('страница входа отдаётся как HTML', async () => {
   assert.match(r.type, /text\/html/);
 });
 
-test('видны оба способа и объяснение про один аккаунт', async () => {
+test('видны оба способа и совет войти прежним', async () => {
   const r = await openPage({
     ...base,
     telegram: { botToken: '123:секрет', botId: '123', botUsername: 'solo_ai_journey_bot' }
   });
   assert.match(r.html, /Войти через Google/);
   assert.match(r.html, /Войти через Telegram/);
-  assert.match(r.html, /один и тот же аккаунт/);
+  assert.match(r.html, /тем же способом, что и раньше/);
   assert.match(r.html, /oauth\.telegram\.org/);
 });
 
