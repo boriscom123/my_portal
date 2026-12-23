@@ -2385,3 +2385,12 @@ form .shop-agree input {
 .shop-gap {
   margin-bottom: 28px;
 }
+
+/* Свои темы агента: длинный список, у каждой свои факты под заголовком. */
+.agent-topic {
+  padding-block: 10px;
+  border-bottom: 1px solid var(--surface-2);
+}
+.agent-topic summary {
+  cursor: pointer;
+}

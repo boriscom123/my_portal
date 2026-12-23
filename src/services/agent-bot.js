@@ -69,12 +69,19 @@ export function draftKeyboard(shortId) {
   };
 }
 
+/** Строка со ссылкой: у новости — источник, у своей темы — куда зайти дальше. */
+export function linkLine(topic) {
+  const link = topic?.link ?? topic?.url;
+  if (!link) return '';
+  return `${(topic.kind ?? 'news') === 'news' ? 'Источник' : 'Подробнее'}: ${link}`;
+}
+
 /** Подпись черновика: то, что уйдёт на площадки, и откуда тема. */
 export function draftCaption({ title, description, hashtags = [], topic }) {
   const tags = hashtags.map((tag) => `#${tag}`).join(' ');
   // Подпись видео у Telegram — до 1024 знаков; режем описание, а не ссылку.
   const head = `${title}\n\n${description}`.slice(0, 760);
-  return [head, tags, `Источник: ${topic.url}`].filter(Boolean).join('\n\n');
+  return [head, tags, linkLine(topic)].filter(Boolean).join('\n\n');
 }
 
 async function call(config, name, payload, fetchImpl) {

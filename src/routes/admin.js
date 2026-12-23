@@ -53,6 +53,7 @@ import {
 import { createTexts } from '../services/texts.js';
 import { collectAnnouncements, forgetAnnouncements } from '../services/announcements.js';
 import { listSources, addSource, removeSource, toggleSource } from '../services/news-sources.js';
+import { addOwnTopic, approveOwnTopic, removeOwnTopic } from '../services/agent-topics.js';
 import { saveAgentSettings, moveDraft, OPEN_STATES } from '../services/shorts-agent.js';
 import { youtubeAccessToken } from '../services/platforms/youtube-auth.js';
 import { instagramAccess } from '../services/platforms/instagram-auth.js';
@@ -690,6 +691,27 @@ export function adminRoutes(config, pool, fetchImpl = fetch) {
     if (!req.app.locals.queue) throw new PublicError('Очередь недоступна', 503);
     await addJob(req.app.locals.queue, JOBS.agentCollect, { manual: true });
     res.json({ started: true });
+  });
+
+  // Свои темы агента: добавить, одобрить (или повторить), убрать.
+  router.post('/agent/topics', async (req, res) => {
+    try {
+      res.status(201).json({ topic: await addOwnTopic(pool, req.body ?? {}) });
+    } catch (error) {
+      throw new PublicError(error.message, 400);
+    }
+  });
+  router.post('/agent/topics/:id/approve', async (req, res) => {
+    if (!(await approveOwnTopic(pool, Number(req.params.id) || 0))) {
+      throw new PublicError('Тема не найдена', 404);
+    }
+    res.json({ ok: true });
+  });
+  router.delete('/agent/topics/:id', async (req, res) => {
+    if (!(await removeOwnTopic(pool, Number(req.params.id) || 0))) {
+      throw new PublicError('Тема не найдена', 404);
+    }
+    res.json({ ok: true });
   });
 
   router.get('/news/sources', async (req, res) => {

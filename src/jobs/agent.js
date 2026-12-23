@@ -20,7 +20,15 @@ import {
   moveDraft,
   draftsToday
 } from '../services/shorts-agent.js';
-import { sendDraft, tellAdmin, draftCaption, closeDraftMessage, downloadBotFile } from '../services/agent-bot.js';
+import { nextOwnTopic, markTopicUsed, asDraftTopic } from '../services/agent-topics.js';
+import {
+  sendDraft,
+  tellAdmin,
+  draftCaption,
+  linkLine,
+  closeDraftMessage,
+  downloadBotFile
+} from '../services/agent-bot.js';
 import { runFfmpeg, probeDuration, ffmpegArgsForCover, ffmpegArgsForWav } from '../lib/ffmpeg.js';
 import { toSrt, splitLongSegments } from '../lib/srt.js';
 import {
@@ -56,38 +64,55 @@ export function makeAgentCollect(config, pool, queue, texts, { fetchImpl = fetch
       return { skipped: 'нет модели' };
     }
 
-    const count = manual ? settings.perDay : settings.perDay - (await draftsToday(pool));
+    const today = manual ? { all: 0, own: 0 } : await draftsToday(pool);
+    const count = settings.perDay - today.all;
     if (count <= 0) return { skipped: 'норма на сегодня собрана' };
 
+    let made = 0;
+    const write = async (topic) => {
+      try {
+        const script = await texts.writeShortScript(topic);
+        const draft = await createDraft(pool, { topic, script });
+        if (!draft) return false;
+        await addJob(queue, JOBS.agentRender, { shortId: draft.shortId });
+        made += 1;
+        return true;
+      } catch (error) {
+        // Одна неудачная тема не должна уносить остальные.
+        await tellAdmin(config, `🤖 Не получился сценарий «${topic.title}»: ${error.message}`, fetchImpl);
+        return false;
+      }
+    };
+
+    // Половина роликов — свои: про автора и товары. Кончились темы — их место
+    // занимают новости, чтобы утро не осталось без ролика.
+    const ownCount = Math.min(count, Math.floor(settings.perDay / 2) - today.own);
+    const tried = [];
+    for (let left = ownCount; left > 0; left -= 1) {
+      const own = await nextOwnTopic(pool, tried);
+      if (!own) break;
+      tried.push(own.id);
+      if (await write(asDraftTopic(config, own))) await markTopicUsed(pool, own.id);
+    }
+
+    const newsCount = count - made;
+    if (newsCount <= 0) return { drafts: made };
     const { items } = await collectAnnouncements(pool, { fetchImpl });
     const taken = await takenTopicUrls(pool, items.map((item) => item.url));
     const candidates = freshCandidates(items, taken);
     if (!candidates.length) {
       if (manual) await tellAdmin(config, '🤖 Свежих новостей для роликов сейчас нет — загляну позже.', fetchImpl);
-      return { drafts: 0 };
+      return { drafts: made };
     }
 
     let picks;
     try {
-      ({ picks } = await texts.pickShortTopics(candidates, Math.min(count, candidates.length)));
+      ({ picks } = await texts.pickShortTopics(candidates, Math.min(newsCount, candidates.length)));
     } catch (error) {
       await tellAdmin(config, `🤖 Агент не смог выбрать темы: ${error.message}`, fetchImpl);
       throw error;
     }
-
-    let made = 0;
-    for (const { item } of picks) {
-      try {
-        const script = await texts.writeShortScript(item);
-        const draft = await createDraft(pool, { topic: item, script });
-        if (!draft) continue;
-        await addJob(queue, JOBS.agentRender, { shortId: draft.shortId });
-        made += 1;
-      } catch (error) {
-        // Одна неудачная тема не должна уносить остальные.
-        await tellAdmin(config, `🤖 Не получился сценарий «${item.title}»: ${error.message}`, fetchImpl);
-      }
-    }
+    for (const { item } of picks) await write(item);
     return { drafts: made };
   };
 }
@@ -239,7 +264,7 @@ export function makeAgentRender(config, pool, { tts, speech = null, texts = null
           JSON.stringify(segments),
           segments.map((segment) => segment.text).join(' '),
           draft.script.title,
-          withSource(draft.script.description, draft.topic.url),
+          withSource(draft.script.description, draft.topic),
           draft.script.hashtags ?? []
         ]
       );
@@ -278,11 +303,13 @@ export function makeAgentRender(config, pool, { tts, speech = null, texts = null
 }
 
 /** Описание для площадок: текст модели и ссылка на источник — её добавляем сами. */
-export function withSource(description, url) {
-  return [String(description ?? '').trim(), url ? `Источник: ${url}` : '']
-    .filter(Boolean)
-    .join('\n\n');
+export function withSource(description, topic) {
+  return [String(description ?? '').trim(), linkLine(topic)].filter(Boolean).join('\n\n');
 }
+
+// Ролик о товаре — реклама. В Instagram она запрещена, в Telegram и на YouTube
+// за неё начнут штрафовать с 2027 года, поэтому сам он уходит только в MAX.
+const PRODUCT_PLATFORMS = ['max'];
 
 /**
  * Выкладка после «Выложить»: ролик выходит на сайте и ставится в очередь на
@@ -298,7 +325,11 @@ export function makeAgentPublish(config, pool, queue, platforms, { fetchImpl = f
     const queued = [];
     const skipped = [];
     const broken = [];
-    for (const target of platforms) {
+    const targets =
+      draft.topic.kind === 'product'
+        ? platforms.filter((target) => PRODUCT_PLATFORMS.includes(target.name))
+        : platforms;
+    for (const target of targets) {
       // Проверка сама ходит в сеть (Instagram продлевает доступ) и может
       // упасть. Одна площадка с истёкшим доступом не должна оставить без
       // ролика тех, кто в списке после неё.

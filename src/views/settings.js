@@ -28,17 +28,61 @@ const DRAFT_STATES = {
   failed: 'не собрался'
 };
 
+const TOPIC_KINDS = { about: 'про вас', product: 'про товар' };
+const TOPIC_STATES = { proposed: 'ждёт одобрения', approved: 'в очереди', used: 'ролик уже был' };
+
+/** Свои темы агента: список и форма. Факты видны: ролик строится только на них. */
+function ownTopics(topics, products) {
+  return `<h3>Свои темы</h3>
+  <p class="hint">Модель берёт только записанные здесь факты и ничего о вас не добавляет.
+    Темы о товаре ждут, пока товар откроется посетителям, и выкладываются только на сайт и в MAX.</p>
+  ${topics
+    .map(
+      (topic) => `<details class="agent-topic">
+    <summary>${escapeHtml(topic.title)}
+      <span class="meta">— ${TOPIC_KINDS[topic.kind]}, ${TOPIC_STATES[topic.state]}</span></summary>
+    <p>${escapeHtml(topic.facts)}</p>
+    <div class="form-row">
+      ${
+        topic.state === 'approved'
+          ? ''
+          : `<button class="button" type="button" data-topic-approve="${topic.id}">${topic.state === 'used' ? 'Повторить' : 'Одобрить'}</button>`
+      }
+      <button class="button" type="button" data-topic-remove="${topic.id}">Убрать</button>
+    </div>
+  </details>`
+    )
+    .join('')}
+  <form data-topic-form>
+    <label>О чём
+      <select name="about">
+        <option value="">Про вас</option>
+        ${products.map((product) => `<option value="${escapeHtml(product.slug)}">Товар: ${escapeHtml(product.title)}</option>`).join('')}
+      </select>
+    </label>
+    <label>Тема
+      <input name="title" type="text" maxlength="150" required>
+    </label>
+    <label>Факты
+      <textarea name="facts" rows="4" minlength="40" maxlength="2000" required></textarea>
+    </label>
+    <div class="form-row"><button class="button" type="submit">Добавить тему</button></div>
+  </form>`;
+}
+
 /**
  * Блок агента роликов: сколько роликов в день, когда, каким голосом, и
  * последние черновики. Сами черновики приходят в личку от бота — здесь только
  * обзор, чтобы видеть, что агент жив.
  */
-function agentBlock({ settings, voices, botUsername, hasChat, recent }) {
+function agentBlock({ settings, voices, botUsername, hasChat, recent, topics = [], products = [] }) {
   return `<details class="card settings-block" data-block="agent" open>
   <summary><h2>Агент роликов</h2></summary>
   <p class="hint">
-    Каждый день агент берёт свежие новости из источников анонсов ниже, выбирает
-    лучшие, пишет сценарий и собирает вертикальный ролик с голосом и титрами.
+    Каждый день агент пишет сценарии и собирает вертикальные ролики с голосом и
+    титрами. Половина — по свежим новостям из источников анонсов ниже, половина —
+    по вашим темам: на два ролика про вас один про товар. Кончились темы — их
+    место занимают новости.
     Готовый ролик приходит вам в личку от
     ${botUsername ? `<a href="https://t.me/${escapeHtml(botUsername)}">@${escapeHtml(botUsername)}</a>` : 'бота портала'}
     с кнопками «Выложить», «Надиктую сам», «Переделать», «Выбросить». Без
@@ -88,6 +132,7 @@ function agentBlock({ settings, voices, botUsername, hasChat, recent }) {
            .join('')}</ul>`
       : '<p class="hint">Черновиков пока не было.</p>'
   }
+  ${ownTopics(topics, products)}
 </details>
 
 `;

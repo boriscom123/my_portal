@@ -433,6 +433,40 @@ function initPage() {
     }
   });
 
+  // Свои темы агента: правка меняет список, поэтому после неё страница заново.
+  const changeTopic = async (path, options) => {
+    try {
+      if (await request(`/api/admin/agent/topics${path}`, options)) location.reload();
+    } catch (error) {
+      toast(error.message, true);
+    }
+  };
+  for (const button of document.querySelectorAll('[data-topic-approve]')) {
+    button.addEventListener('click', () =>
+      changeTopic(`/${button.dataset.topicApprove}/approve`, { method: 'POST' })
+    );
+  }
+  for (const button of document.querySelectorAll('[data-topic-remove]')) {
+    button.addEventListener('click', () => {
+      if (confirm('Убрать тему?')) changeTopic(`/${button.dataset.topicRemove}`, { method: 'DELETE' });
+    });
+  }
+  const topicForm = document.querySelector('[data-topic-form]');
+  topicForm?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const fields = new FormData(topicForm);
+    const productSlug = fields.get('about') || null;
+    changeTopic('', {
+      method: 'POST',
+      body: JSON.stringify({
+        kind: productSlug ? 'product' : 'about',
+        productSlug,
+        title: fields.get('title'),
+        facts: fields.get('facts')
+      })
+    });
+  });
+
   /* --- Источники анонсов ---------------------------------------------------- */
 
   const sourceForm = document.querySelector('[data-source-form]');

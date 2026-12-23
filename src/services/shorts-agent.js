@@ -92,9 +92,16 @@ export async function takenTopicUrls(pool, urls) {
  */
 export async function createDraft(pool, { topic, script }) {
   const { rows: topics } = await pool.query(
-    `INSERT INTO agent_topics (url, title, source, summary) VALUES ($1, $2, $3, $4)
+    `INSERT INTO agent_topics (url, title, source, summary, kind, link) VALUES ($1, $2, $3, $4, $5, $6)
      ON CONFLICT (url) DO NOTHING RETURNING id`,
-    [topic.url, topic.title, topic.source ?? '', String(topic.summary ?? '').slice(0, 2000)]
+    [
+      topic.url,
+      topic.title,
+      topic.source ?? '',
+      String(topic.summary ?? '').slice(0, 2000),
+      topic.kind ?? 'news',
+      topic.link ?? null
+    ]
   );
   if (!topics.length) return null;
 
@@ -122,12 +129,20 @@ function toDraft(row) {
     instruction: row.instruction,
     botMessageId: row.bot_message_id === null ? null : Number(row.bot_message_id),
     error: row.error,
-    topic: { url: row.topic_url, title: row.topic_title, source: row.topic_source, summary: row.topic_summary }
+    topic: {
+      url: row.topic_url,
+      link: row.topic_link ?? row.topic_url,
+      kind: row.topic_kind,
+      title: row.topic_title,
+      source: row.topic_source,
+      summary: row.topic_summary
+    }
   };
 }
 
 const DRAFT_SELECT = `SELECT d.*, s.slug, t.url AS topic_url, t.title AS topic_title,
-                             t.source AS topic_source, t.summary AS topic_summary
+                             t.source AS topic_source, t.summary AS topic_summary,
+                             t.kind AS topic_kind, t.link AS topic_link
                         FROM agent_drafts d
                         JOIN shorts s ON s.id = d.short_id
                         JOIN agent_topics t ON t.id = d.topic_id`;
@@ -182,8 +197,8 @@ export async function moveDraft(pool, shortId, { from, to, fields = {} }) {
 /** Сколько черновиков агент завёл с начала суток по Москве — чтобы не превысить норму. */
 export async function draftsToday(pool) {
   const { rows } = await pool.query(
-    `SELECT count(*)::int AS n FROM agent_topics
+    `SELECT count(*)::int AS n, count(*) FILTER (WHERE kind <> 'news')::int AS own FROM agent_topics
       WHERE picked_at >= date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow'`
   );
-  return rows[0].n;
+  return { all: rows[0].n, own: rows[0].own };
 }
