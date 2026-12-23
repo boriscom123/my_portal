@@ -3,7 +3,7 @@
 import { Router } from 'express';
 import { PublicError } from '../middleware/errors.js';
 import { requireAdmin, requireUser } from '../middleware/guards.js';
-import { offerPage, productPage, readPage, shopPage } from '../views/shop.js';
+import { offerPage, productPage, materialsPage, readPage, shopPage } from '../views/shop.js';
 import {
   canBuy,
   checkPurchase,
@@ -11,13 +11,19 @@ import {
   handleNotification,
   hasAccess,
   listProducts,
-  productFile,
-  readContent,
   refreshShopOpen,
   sellerReady,
   setProductState,
   startPurchase
 } from '../services/shop.js';
+import {
+  doneSteps,
+  kitCommand,
+  kitFile,
+  listMaterials,
+  markStep,
+  readMaterial
+} from '../services/materials.js';
 
 export function shopRoutes(config, pool, fetchImpl) {
   const router = Router();
@@ -87,6 +93,12 @@ export function shopRoutes(config, pool, fetchImpl) {
         fetchImpl
       ).catch(() => 'pending');
     }
+    const owned = await hasAccess(pool, product, user);
+    // Оплатил — сразу к материалу, без лишнего нажатия.
+    if (purchase === 'paid' && owned) {
+      res.redirect(303, `/shop/${product.slug}/read?paid=1`);
+      return;
+    }
     res.set('Cache-Control', 'private, no-store');
     res.type('html').send(
       productPage({
@@ -94,7 +106,7 @@ export function shopRoutes(config, pool, fetchImpl) {
         user,
         product,
         purchase,
-        owned: await hasAccess(pool, product, user),
+        owned,
         buyable: canBuy(config, product, user)
       })
     );
@@ -103,21 +115,56 @@ export function shopRoutes(config, pool, fetchImpl) {
   router.get('/shop/:slug/read', async (req, res) => {
     const { user, product } = await opened(req);
     res.set('Cache-Control', 'private, no-store');
-    res
-      .type('html')
-      .send(readPage({ config, user, product, content: await readContent(config, product) }));
+    res.type('html').send(
+      readPage({
+        config,
+        user,
+        product,
+        material: await readMaterial(config, product),
+        done: await doneSteps(pool, product.slug, user),
+        paid: req.query.paid === '1'
+      })
+    );
   });
 
-  router.get('/shop/:slug/file/:name', async (req, res) => {
-    const { product } = await opened(req);
-    const file = productFile(config, product, req.params.name);
+  router.get('/materials', async (req, res) => {
+    const user = await viewer(req);
+    if (!user) {
+      res.redirect('/login?next=/materials');
+      return;
+    }
+    res.set('Cache-Control', 'private, no-store');
+    res
+      .type('html')
+      .send(materialsPage({ config, user, materials: await listMaterials(pool, config, user) }));
+  });
+
+  // Сюда приходит curl с сервера покупателя: куки у него нет, право — в ссылке.
+  router.get('/kit/:token', async (req, res) => {
+    const file = await kitFile(pool, config, req.params.token);
     if (!file) throw new PublicError('Не найдено', 404);
     res.set('Cache-Control', 'private, no-store');
     await new Promise((resolve, reject) =>
-      res.download(file, req.params.name, { cacheControl: false }, (error) =>
+      res.sendFile(file, { cacheControl: false }, (error) =>
         error && !res.headersSent ? reject(error) : resolve()
       )
     );
+  });
+
+  router.post('/api/shop/:slug/kit', async (req, res) => {
+    const { user, product } = await opened(req);
+    res.json({ command: kitCommand(config, product, user) });
+  });
+
+  router.post('/api/shop/:slug/step', requireUser, async (req, res) => {
+    const { user, product } = await opened(req);
+    await markStep(pool, config, {
+      product,
+      user,
+      step: Number(req.body?.step),
+      done: req.body?.done
+    });
+    res.json({ ok: true });
   });
 
   router.post('/api/shop/yookassa', async (req, res) => {

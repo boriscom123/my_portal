@@ -48,7 +48,9 @@ export function telegramReturnPage(config) {
       body: JSON.stringify(user)
     })
       .then(function (res) {
-        if (res.ok) { location.replace('/'); return; }
+        if (res.ok) {
+          return res.json().then(function (body) { location.replace(body.next || '/'); });
+        }
         return res.json().then(function (body) {
           fail('Войти не удалось: ' + (body.error || res.status));
         });

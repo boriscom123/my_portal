@@ -28,9 +28,11 @@ export async function resolveIdentity(
     adminIdentities = []
   }
 ) {
-  const isAdmin = adminIdentities.some(
-    (admin) => admin.provider === provider && admin.externalId === String(externalId)
-  );
+  const listed = (link) =>
+    adminIdentities.some(
+      (admin) => admin.provider === link.provider && admin.externalId === String(link.external_id)
+    );
+  const isAdmin = listed({ provider, external_id: externalId });
   const role = isAdmin ? 'admin' : 'user';
 
   const client = await pool.connect();
@@ -48,11 +50,18 @@ export async function resolveIdentity(
       // Роль пересчитывается при каждом входе: правка списка админов в
       // окружении должна действовать после перезапуска, а не после
       // переустановки базы. Понижение роли работает так же, как повышение.
-      await client.query('UPDATE users SET role = $1 WHERE id = $2', [role, userId]);
+      // Смотрим все привязки человека, а не только ту, через которую он вошёл:
+      // иначе автор терял бы права, войдя вторым способом.
+      const links = await client.query(
+        'SELECT provider, external_id FROM identities WHERE user_id = $1',
+        [userId]
+      );
+      const known = links.rows.some(listed) ? 'admin' : 'user';
+      await client.query('UPDATE users SET role = $1 WHERE id = $2', [known, userId]);
       await client.query('COMMIT');
       return {
         userId: Number(userId),
-        role,
+        role: known,
         created: false,
         conflict: currentUserId !== null && Number(currentUserId) !== Number(userId)
       };

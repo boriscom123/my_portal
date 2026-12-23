@@ -7,8 +7,15 @@ import { Router } from 'express';
 import { signSession, signShortLived, verifyShortLived } from '../lib/jwt.js';
 import { verifyTelegramWidget } from '../lib/telegram-signature.js';
 import { googleRedirectUri, buildConsentUrl, fetchGoogleProfile } from '../lib/google-oauth.js';
+import {
+  CODE_PROVIDERS,
+  fetchCodeProfile,
+  providerReady,
+  startCodeLogin
+} from '../lib/code-oauth.js';
+import { takeReturnPath } from '../lib/return-path.js';
 import { resolveIdentity } from '../services/identity.js';
-import { SESSION_COOKIE, sessionCookieOptions } from '../middleware/session.js';
+import { SESSION_COOKIE, parseCookies, sessionCookieOptions } from '../middleware/session.js';
 import { PublicError } from '../middleware/errors.js';
 
 // Десять минут на прохождение экрана согласия. Больше не нужно, а долгоживущий
@@ -26,8 +33,55 @@ function completeLogin(res, { userId, role }, config) {
   return token;
 }
 
-export function authRoutes(config, pool) {
+// Проверочная строка обязана остаться у нас, а state у VK ограничен по знакам:
+// поэтому незаконченный вход лежит в куке, а не внутри state, как у Google.
+const FLOW_COOKIE = 'login_flow';
+const flowCookie = () => ({ ...sessionCookieOptions(), maxAge: STATE_TTL_SECONDS * 1000 });
+
+export function authRoutes(config, pool, fetchImpl = fetch) {
   const router = Router();
+
+  for (const name of CODE_PROVIDERS) {
+    router.get(`/${name}`, (req, res) => {
+      if (!providerReady(config, name)) throw new PublicError('Этот вход пока не настроен', 503);
+      const { url, state, verifier } = startCodeLogin(config, name);
+      const flow = { flow: name, state, verifier, currentUserId: req.user?.id ?? null };
+      res.cookie(FLOW_COOKIE, signShortLived(flow, config.jwtSecret, STATE_TTL_SECONDS), flowCookie());
+      res.redirect(url);
+    });
+
+    router.get(`/${name}/callback`, async (req, res) => {
+      const flow = verifyShortLived(String(parseCookies(req.headers.cookie)[FLOW_COOKIE] ?? ''), config.jwtSecret);
+      res.clearCookie(FLOW_COOKIE, { ...flowCookie(), maxAge: undefined });
+      // Человек передумал на экране согласия — это не ошибка.
+      if (req.query.error) {
+        res.redirect('/login');
+        return;
+      }
+      if (flow?.flow !== name || flow.state !== req.query.state) {
+        throw new PublicError('Ссылка возврата устарела, попробуйте войти заново', 400);
+      }
+      const profile = await fetchCodeProfile(
+        config,
+        name,
+        {
+          code: String(req.query.code ?? ''),
+          verifier: flow.verifier,
+          state: flow.state,
+          deviceId: String(req.query.device_id ?? '')
+        },
+        fetchImpl
+      );
+      const result = await resolveIdentity(pool, {
+        provider: name,
+        ...profile,
+        currentUserId: flow.currentUserId,
+        adminIdentities: config.adminIdentities
+      });
+      completeLogin(res, result, config);
+      res.redirect(takeReturnPath(req, res));
+    });
+  }
 
   // Шаг 1 Google: уводим на экран согласия. В state кладём того, кто уже вошёл,
   // — тогда возврат станет привязкой, а не вторым аккаунтом.
@@ -66,7 +120,7 @@ export function authRoutes(config, pool) {
       adminIdentities: config.adminIdentities
     });
     completeLogin(res, result, config);
-    res.redirect('/');
+    res.redirect(takeReturnPath(req, res));
   });
 
   // Виджет Telegram: данные приходят от клиента, доверие даёт только подпись.
@@ -84,7 +138,7 @@ export function authRoutes(config, pool) {
       adminIdentities: config.adminIdentities
     });
     const token = completeLogin(res, result, config);
-    res.json({ token, conflict: result.conflict });
+    res.json({ token, conflict: result.conflict, next: takeReturnPath(req, res) });
   });
 
   // Кто я. Единственный источник правды для клиента о текущем пользователе.

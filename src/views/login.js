@@ -3,6 +3,7 @@
 // выглядит как потеря истории, и человек заводит второй профиль.
 // Вызывается из src/routes/pages.js по маршруту /login.
 import { escapeHtml } from '../lib/html.js';
+import { providerReady } from '../lib/code-oauth.js';
 import { layout } from './layout.js';
 
 /**
@@ -28,6 +29,9 @@ function telegramLoginUrl(config) {
 
 export function loginPage({ config, user = null }) {
   const telegramEnabled = Boolean(config.telegram?.botToken && config.telegram?.botId);
+  const others = Object.entries({ yandex: 'Яндекс', vk: 'VK' });
+  const ready = others.filter(([name]) => providerReady(config, name));
+  const waiting = others.filter(([name]) => !providerReady(config, name));
 
   return layout({
     config,
@@ -51,11 +55,11 @@ export function loginPage({ config, user = null }) {
         : '<p class="hint">Вход через Telegram пока не настроен.</p>'
     }
 
+    ${ready.map(([name, title]) => `<a class="button" href="/api/auth/${name}">Войти через ${title}</a>`).join('\n    ')}
+
     <div class="divider">скоро</div>
     <div class="soon">
-      <span>VK</span>
-      <span>Яндекс</span>
-      <span>MAX</span>
+      ${[...waiting.map(([, title]) => title), 'MAX'].map((title) => `<span>${title}</span>`).join('\n      ')}
     </div>
   </div>
 

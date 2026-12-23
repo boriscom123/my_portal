@@ -92,6 +92,7 @@ ${
       // До открытия витрины пункт видит только автор: посетителю он вёл бы в «Не найдено».
       config.shop?.open || user?.role === 'admin' ? '<a href="/shop">Витрина</a>' : ''
     }
+    ${user && (config.shop?.open || user.role === 'admin') ? '<a href="/materials">Мои материалы</a>' : ''}
     <a href="/settings">Настройки</a>
     ${
       user

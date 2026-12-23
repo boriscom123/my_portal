@@ -1129,6 +1129,49 @@ function initPage() {
     }
   });
 
+  // Комплект: личная команда для сервера покупателя.
+  const kit = document.querySelector('[data-kit]');
+  kit?.querySelector('button')?.addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const answer = await request(`/api/shop/${kit.dataset.kit}/kit`, { method: 'POST' });
+      if (!answer) return;
+      kit.querySelector('code').textContent = answer.command;
+      kit.querySelector('[data-kit-result]').hidden = false;
+      button.textContent = 'Получить новую команду';
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  kit?.querySelector('[data-kit-copy]')?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(kit.querySelector('code').textContent);
+      toast('Скопировано');
+    } catch {
+      toast('Не скопировалось: выделите команду вручную', true);
+    }
+  });
+
+  for (const box of document.querySelectorAll('[data-step]')) {
+    box.addEventListener('change', async () => {
+      box.disabled = true;
+      try {
+        await request(`/api/shop/${box.value}/step`, {
+          method: 'POST',
+          body: JSON.stringify({ step: Number(box.dataset.step), done: box.checked })
+        });
+      } catch (error) {
+        box.checked = !box.checked;
+        toast(`Отметка не сохранилась: ${error.message}`, true);
+      } finally {
+        box.disabled = false;
+      }
+    });
+  }
+
   for (const button of document.querySelectorAll('[data-shop-state]')) {
     button.addEventListener('click', async () => {
       button.disabled = true;

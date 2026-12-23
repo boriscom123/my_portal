@@ -50,7 +50,8 @@ async function withShop(options, run) {
     await writeFile(path.join(dir, slug, 'product.json'), JSON.stringify({
       title: `Товар ${slug}`, summary: 'О чём', price, files: [{ name: 'kit.txt', title: 'Комплект' }]
     }));
-    await writeFile(path.join(dir, slug, 'content.html'), '<p>СЕКРЕТНЫЙ ТЕКСТ</p>');
+    await writeFile(path.join(dir, slug, 'content.html'), 
+      '<p>СЕКРЕТНЫЙ ТЕКСТ</p><h2>Шаг 1. Начало</h2><!--kit--><h2>Шаг 2. Середина</h2><h2>Конец</h2>');
     await writeFile(path.join(dir, slug, 'files', 'kit.txt'), 'файл');
   };
   await put('guide', 990);
@@ -111,7 +112,7 @@ test('«скоро»: страница видна, а купить и прочи
 });
 
 test('покупка: доступ открывает только подтверждённая ЮKassa оплата', skipWithoutDb, async () => {
-  await withShop({}, async ({ get, state, buy, notice, buyer, person, kassa, pool }) => {
+  await withShop({}, async ({ get, post, state, buy, notice, buyer, person, kassa, pool }) => {
     assert.equal((await state('guide', 'on_sale')).status, 200);
     assert.equal((await buy('')).status, 401);
     assert.equal((await buy(buyer, { agreed: false })).status, 400);
@@ -136,12 +137,18 @@ test('покупка: доступ открывает только подтве�
     kassa.payments.get('pay-1').amount = { value: '990.00', currency: 'RUB' };
     await notice('pay-1');
     assert.match(await (await get('/shop/guide/read', buyer)).text(), /СЕКРЕТНЫЙ ТЕКСТ/);
-    assert.equal(await (await get('/shop/guide/file/kit.txt', buyer)).text(), 'файл');
-    assert.equal((await get('/shop/guide/file/..%2Fcontent.html', buyer)).status, 404);
+    // Комплект отдаётся только по личной команде, прямой ссылки нет.
+    assert.equal((await get('/shop/guide/file/kit.txt', buyer)).status, 404);
+    const { command } = await (await post('/api/shop/guide/kit', {}, buyer)).json();
+    const kitPath = /portal\.example(\/kit\/[^']+)' \| tar xz$/.exec(command)[1];
+    assert.equal(await (await get(kitPath)).text(), 'файл');
+    assert.equal((await get(`${kitPath}x`)).status, 403);
     assert.equal((await buy(buyer)).status, 409, 'вторая покупка не нужна');
     const stranger = await person('user');
     assert.equal((await get('/shop/guide/read', stranger)).status, 403);
-    assert.equal((await get('/shop/guide/file/kit.txt')).status, 403);
+    assert.equal((await post('/api/shop/guide/kit', {}, stranger)).status, 403);
+    assert.doesNotMatch(await (await get('/materials', stranger)).text(), /Товар guide/);
+    assert.match(await (await get('/materials', buyer)).text(), /Товар guide/);
 
     // Купленное остаётся и после снятия с витрины.
     await state('guide', 'hidden');
@@ -152,6 +159,7 @@ test('покупка: доступ открывает только подтве�
     kassa.payments.get('pay-1').refunded_amount = { value: '990.00', currency: 'RUB' };
     await notice('pay-1');
     assert.equal((await get('/shop/guide/read', buyer)).status, 404);
+    assert.equal((await get(kitPath)).status, 403, 'команда после возврата не работает');
     const { rows } = await pool.query('SELECT status FROM purchases');
     assert.deepEqual(rows.map((r) => r.status), ['refunded']);
   });
@@ -164,7 +172,7 @@ test('возврат со страницы оплаты открывает ма�
     kassa.payments.get('pay-1').status = 'succeeded';
     const url = `/shop/guide?purchase=${kassa.requests[0].body.metadata.purchase_id}`;
     assert.doesNotMatch(await (await get(url, await person('user'))).text(), /Оплата прошла/);
-    assert.match(await (await get(url, buyer)).text(), /Оплата прошла[\s\S]*Открыть материал/);
+    assert.match(await (await get(url, buyer)).text(), /Оплата прошла[\s\S]*СЕКРЕТНЫЙ ТЕКСТ/);
   });
 });
 
@@ -188,5 +196,22 @@ test('бесплатный материал открыт без входа', ski
     assert.equal((await state('checklist', 'on_sale')).status, 200);
     assert.match(await (await get('/shop/checklist/read')).text(), /СЕКРЕТНЫЙ ТЕКСТ/);
     assert.equal((await get('/shop/guide')).status, 404);
+  });
+});
+
+test('отметки шагов сохраняются, и материал продолжается с нужного места', skipWithoutDb, async () => {
+  await withShop({}, async ({ get, post, admin, buyer }) => {
+    const step = (number, done, cookie = admin) => post('/api/shop/guide/step', { step: number, done }, cookie);
+    const page = async () => (await get('/shop/guide/read', admin)).text();
+    assert.doesNotMatch(await page(), /Продолжить/);
+    assert.equal((await step(1, true)).status, 200);
+    assert.equal((await step(1, true)).status, 200, 'повтор не мешает');
+    assert.equal((await step(9, true)).status, 404);
+    assert.equal((await step(1, true, buyer)).status, 404, 'чужой скрытый товар');
+    assert.match(await page(), /href="#step-2">Продолжить: шаг 2\. Середина/);
+    assert.match(await page(), /id="step-1"[\s\S]*data-kit="guide"[\s\S]*data-step="1"[^>]*checked/);
+    assert.match(await (await get('/materials', admin)).text(), /Сделано шагов: 1 из 2/);
+    await step(1, false);
+    assert.doesNotMatch(await page(), /Продолжить/);
   });
 });

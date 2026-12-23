@@ -73,7 +73,7 @@ export function createApp({ config, pool, fetchImpl, queue = null }) {
   // человек с куками, а площадка. Адрес со скрытой частью, её знает только
   // Telegram.
   app.use('/api/telegram', telegramBotRoutes(config, pool, fetchImpl));
-  app.use('/api/auth', authRoutes(config, pool));
+  app.use('/api/auth', authRoutes(config, pool, fetchImpl));
   app.use('/api/integrations', integrationRoutes(config, pool, fetchImpl));
   // Обложки и временные ссылки на файлы буфера. Один маршрут: обложка лежит
   // под /media/asset/<номер>, временная ссылка — под /media/<токен>. Две точки

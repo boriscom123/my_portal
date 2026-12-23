@@ -51,6 +51,7 @@ ${products
 function action({ user, product, owned, buyable }) {
   const open = `<p><a class="button-brand" href="/shop/${product.slug}/read">Открыть материал</a></p>`;
   const form = `<form data-shop-buy="${product.slug}">
+  <p class="hint">Вы вошли как ${escapeHtml(user?.displayName ?? '')}. Материал откроется в этом аккаунте.</p>
   <label class="field">Почта для чека
     <input type="email" name="email" required maxlength="254" autocomplete="email">
   </label>
@@ -63,8 +64,8 @@ function action({ user, product, owned, buyable }) {
   if (owned) return open;
   if (buyable && user) return form;
   if (buyable) {
-    return `<p><a class="button-brand" href="/login">Войти, чтобы купить</a></p>
-<p class="hint">Покупка сохранится в вашем аккаунте. После входа вернитесь на эту страницу.</p>`;
+    return `<p><a class="button-brand" href="/login?next=/shop/${product.slug}">Войти, чтобы купить</a></p>
+<p class="hint">Покупка сохранится в вашем аккаунте. После входа вы вернётесь сюда.</p>`;
   }
   return '<p><button class="button" type="button" disabled>Оплата скоро откроется</button></p>';
 }
@@ -123,8 +124,9 @@ ${product.requirements.length ? `<h2>Что понадобится</h2>${list(pr
 ${
   product.price > 0
     ? `<h2>Как вы это получите</h2>
-<p>Сразу после оплаты на этой странице откроются инструкция и файлы для скачивания. Платёж
-  один, доступ без срока: войдите тем же способом, и материал будет на месте.</p>
+<p>Сразу после оплаты откроется инструкция. Читают её здесь, на портале, в разделе «Мои
+  материалы», а комплект ставится на ваш сервер одной командой. Платёж один, доступ без
+  срока: входите тем же способом, и материал будет на месте.</p>
 <p><a href="/offer">Условия, возврат и реквизиты</a></p>`
     : ''
 }
@@ -132,7 +134,42 @@ ${user?.role === 'admin' ? adminPanel({ config, product }) : ''}`
   });
 }
 
-export function readPage({ config, user, product, content }) {
+const dateLabel = (date) =>
+  date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Moscow' });
+
+function kitBlock(product) {
+  return `<div class="card" data-kit="${product.slug}">
+  <p>Комплект ставится сразу на ваш сервер, на компьютер его скачивать не нужно. Команда личная
+    и действует час, потом здесь можно взять новую.</p>
+  <button class="button-brand" type="button">Получить команду</button>
+  <div data-kit-result hidden>
+    <p>Выполните на сервере:</p>
+    <pre><code></code></pre>
+    <button class="button" type="button" data-kit-copy>Скопировать</button>
+  </div>
+</div>`;
+}
+
+function stepMark({ product, step, done }) {
+  return `<p><label class="step-done"><input type="checkbox" data-step="${step}" value="${product.slug}"${done ? ' checked' : ''}>
+  <span>Шаг ${step} сделан</span></label></p>`;
+}
+
+export function readPage({ config, user, product, material, done, paid }) {
+  const steps = material.sections.filter((section) => section.step);
+  const next = steps.find((section) => !done.has(section.step));
+  // Место для команды автор отмечает в тексте; нет отметки — ставим сверху.
+  const slot = '<!--kit-->';
+  const hasSlot = material.sections.some((section) => section.html.includes(slot));
+  const kit = product.files.length ? kitBlock(product) : '';
+  const html = material.sections
+    .map(({ html: text, step }) => {
+      const body = text.replace(slot, () => kit);
+      if (!step) return body;
+      const mark = user ? stepMark({ product, step, done: done.has(step) }) : '';
+      return `<section id="step-${step}">${body}${mark}</section>`;
+    })
+    .join('');
   return layout({
     config,
     user,
@@ -145,17 +182,45 @@ export function readPage({ config, user, product, content }) {
     title: `${product.title} — Solo AI Journey`,
     description: product.summary,
     body: `
+<div class="material-page">
+${paid ? `<p class="card" role="status">${PURCHASE_NOTES.paid} Он всегда ждёт вас в разделе <a href="/materials">«Мои материалы»</a>.</p>` : ''}
+<p class="hint">Обновлено ${dateLabel(material.updatedAt)}.${
+      user && product.price > 0 ? ` Материал открыт для: ${escapeHtml(user.displayName)}.` : ''
+    } Мы его дополняем, поэтому пользуйтесь этой страницей, а не копией.</p>
 ${
-  product.files.length
-    ? `<section class="card shop-gap"><h2>Файлы</h2><ul>${product.files
-        .map(
-          (file) =>
-            `<li><a href="/shop/${product.slug}/file/${encodeURIComponent(file.name)}" download>${escapeHtml(file.title ?? file.name)}</a></li>`
-        )
-        .join('')}</ul></section>`
+  user && done.size && next
+    ? `<p><a class="button-brand" href="#step-${next.step}">Продолжить: шаг ${next.step}. ${next.title}</a></p>`
     : ''
 }
-<article class="material">${content}</article>`
+${kit && !hasSlot ? kit : ''}
+<article class="material">${html}</article>
+</div>
+<p class="material-print">Материал открыт на портале: ${escapeHtml(config.publicBaseUrl)}/materials</p>`
+  });
+}
+
+export function materialsPage({ config, user, materials }) {
+  return layout({
+    config,
+    user,
+    path: '/materials',
+    breadcrumbs: [{ title: 'Мои материалы' }],
+    title: 'Мои материалы — Solo AI Journey',
+    description: 'Инструкции, которые вам открыты.',
+    body: `
+<h1>Мои материалы</h1>
+${materials.length ? '' : '<p>Здесь появятся купленные инструкции. Выбрать можно на <a href="/shop">витрине</a>.</p>'}
+<div class="shop-grid">
+${materials
+  .map(
+    ({ product, updatedAt, total, done }) => `<article class="card shop-card">
+  <h2><a href="/shop/${product.slug}/read">${escapeHtml(product.title)}</a></h2>
+  ${total ? `<p>Сделано шагов: ${done} из ${total}</p><progress value="${done}" max="${total}"></progress>` : ''}
+  <p class="hint">Обновлено ${dateLabel(updatedAt)}</p>
+</article>`
+  )
+  .join('\n')}
+</div>`
   });
 }
 

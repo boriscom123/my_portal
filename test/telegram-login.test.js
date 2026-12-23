@@ -46,5 +46,5 @@ test('страница возврата разбирает якорь и отп�
   // может только страница.
   assert.match(html, /tgAuthResult/);
   assert.match(html, /\/api\/auth\/telegram/);
-  assert.match(html, /location\.replace\('\/'\)/);
+  assert.match(html, /location\.replace\(body\.next \|\| '\/'\)/);
 });

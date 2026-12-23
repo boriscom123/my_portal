@@ -2,6 +2,7 @@
 // тегами превью; вся живая логика идёт отдельно, через JSON API.
 // Подключается в src/app.js после маршрутов API.
 import { Router } from 'express';
+import { rememberReturnPath } from '../lib/return-path.js';
 import { loginPage } from '../views/login.js';
 import { stubPage } from '../views/stub.js';
 import { offlinePage } from '../views/offline.js';
@@ -894,6 +895,7 @@ export function pageRoutes(config, pool) {
 
   router.get('/login', async (req, res) => {
     const user = await currentUser(pool, req);
+    rememberReturnPath(req, res, config);
     res.type('html').send(loginPage({ config, user }));
   });
 

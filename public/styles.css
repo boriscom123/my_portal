@@ -2382,6 +2382,34 @@ form .shop-agree input {
   flex: none;
   margin-top: 4px;
 }
+.step-done {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 14px;
+  border: 1px solid var(--surface-2);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.step-done input {
+  width: auto;
+  flex: none;
+}
+.shop-card progress {
+  width: 100%;
+}
+/* Материал читают на портале: бумажная копия устарела бы с первой правкой. */
+.material-print {
+  display: none;
+}
+@media print {
+  .material-page {
+    display: none;
+  }
+  .material-print {
+    display: block;
+  }
+}
 .shop-gap {
   margin-bottom: 28px;
 }

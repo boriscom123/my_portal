@@ -98,6 +98,13 @@ export function loadConfig(env = process.env) {
       // поэтому адрес один на все обращения бота портала.
       apiUrl: (env.TELEGRAM_API_URL ?? '').replace(/\/+$/, '') || 'https://api.telegram.org'
     },
+    // Вход на портал. Приложение Яндекса здесь отдельное от yandexOauth:
+    // то просит доступ к Диску автора, посетителю такой экран показывать нельзя.
+    yandexLogin: {
+      clientId: env.YANDEX_CLIENT_ID ?? '',
+      clientSecret: env.YANDEX_CLIENT_SECRET ?? ''
+    },
+    vk: { clientId: env.VK_CLIENT_ID ?? '' },
     google: {
       clientId: env.GOOGLE_CLIENT_ID ?? '',
       clientSecret: env.GOOGLE_CLIENT_SECRET ?? ''

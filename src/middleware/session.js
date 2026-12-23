@@ -15,9 +15,9 @@ const COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
  * Разбирает заголовок Cookie в объект.
  * Зачем свой разбор вместо cookie-parser: несколько строк кода против ещё
  * одной зависимости в публичном репозитории.
- * Вызывается только из sessionMiddleware.
+ * Вызывается отсюда, из src/routes/auth.js и src/lib/return-path.js.
  */
-function parseCookies(header = '') {
+export function parseCookies(header = '') {
   const jar = {};
   for (const part of header.split(';')) {
     const index = part.indexOf('=');
