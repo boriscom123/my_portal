@@ -12,6 +12,7 @@ import { lessonNewPage } from '../views/lesson-new.js';
 import { settingsPage } from '../views/settings.js';
 import { readSettings } from '../lib/settings.js';
 import { loadAgentSettings, AGENT_VOICES, getDraft, OPEN_STATES } from '../services/shorts-agent.js';
+import { listPhrases } from '../services/voice-archive.js';
 import { listOwnTopics } from '../services/agent-topics.js';
 import { listProducts } from '../services/shop.js';
 import { adminChatId } from '../services/agent-bot.js';
@@ -849,6 +850,7 @@ export function pageRoutes(config, pool) {
               botUsername: config.telegram?.botUsername ?? '',
               hasChat: Boolean(adminChatId(config)),
               topics: await listOwnTopics(pool),
+              phrases: await listPhrases(pool),
               products: await listProducts(pool, config, { includeHidden: true }),
               recent: (
                 await pool.query(

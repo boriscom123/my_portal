@@ -53,6 +53,14 @@ import {
 import { createTexts } from '../services/texts.js';
 import { collectAnnouncements, forgetAnnouncements } from '../services/announcements.js';
 import { listSources, addSource, removeSource, toggleSource } from '../services/news-sources.js';
+import {
+  ENDINGS,
+  getPhrase,
+  getRecording,
+  removePhrase,
+  removeRecording,
+  setEnding
+} from '../services/voice-archive.js';
 import { addOwnTopic, approveOwnTopic, removeOwnTopic } from '../services/agent-topics.js';
 import { saveAgentSettings, moveDraft, OPEN_STATES } from '../services/shorts-agent.js';
 import { youtubeAccessToken } from '../services/platforms/youtube-auth.js';
@@ -691,6 +699,38 @@ export function adminRoutes(config, pool, fetchImpl = fetch) {
     if (!req.app.locals.queue) throw new PublicError('Очередь недоступна', 503);
     await addJob(req.app.locals.queue, JOBS.agentCollect, { manual: true });
     res.json({ started: true });
+  });
+
+  // Архив голоса: только автору — весь этот маршрут под requireAdmin.
+  router.get('/voice/:kind/:id/audio', async (req, res) => {
+    const id = Number(req.params.id) || 0;
+    const found =
+      req.params.kind === 'phrases' ? await getPhrase(pool, id)
+      : req.params.kind === 'recordings' ? await getRecording(pool, id)
+      : null;
+    if (!found?.path) throw new PublicError('Записи нет', 404);
+    res.set('Cache-Control', 'private, no-store');
+    await new Promise((resolve, reject) =>
+      res.sendFile(mediaPath(config, found.path), { cacheControl: false }, (error) =>
+        error && !res.headersSent ? reject(new PublicError('Файл записи не найден', 404)) : resolve()
+      )
+    );
+  });
+  router.post('/voice/phrases/:id/ending', async (req, res) => {
+    const ending = req.body?.ending || null;
+    if (ending && !ENDINGS.includes(ending)) throw new PublicError('Неизвестный вид концовки', 400);
+    if (!(await setEnding(pool, Number(req.params.id) || 0, ending))) {
+      throw new PublicError('Фразы нет', 404);
+    }
+    res.json({ ok: true });
+  });
+  router.delete('/voice/phrases/:id', async (req, res) => {
+    if (!(await removePhrase(pool, config, Number(req.params.id) || 0))) throw new PublicError('Фразы нет', 404);
+    res.json({ ok: true });
+  });
+  router.delete('/voice/recordings/:id', async (req, res) => {
+    if (!(await removeRecording(pool, config, Number(req.params.id) || 0))) throw new PublicError('Записи нет', 404);
+    res.json({ ok: true });
   });
 
   // Свои темы агента: добавить, одобрить (или повторить), убрать.

@@ -75,6 +75,26 @@ export function ffmpegArgsForVoice({ inputs, durationsMs, output, gapMs = SENTEN
 }
 
 /**
+ * Голос автора для ролика: полное качество и ровная громкость. Записи сделаны
+ * в разные дни на разном расстоянии от телефона, а фразы из них стоят рядом.
+ * −16 LUFS — привычная громкость речи в коротких роликах.
+ */
+export function ffmpegArgsForAuthorVoice(input, output) {
+  return [
+    '-hide_banner',
+    '-loglevel', 'error',
+    '-i', input,
+    '-vn',
+    '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11',
+    '-ar', '48000',
+    '-ac', '1',
+    '-c:a', 'pcm_s16le',
+    '-y',
+    output
+  ];
+}
+
+/**
  * Аргументы ffmpeg для самого ролика.
  * headlineFile — файл с текстом: так в drawtext не приходится экранировать
  * кавычки и двоеточия заголовка, а они в новостях бывают всегда.

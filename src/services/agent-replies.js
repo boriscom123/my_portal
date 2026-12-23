@@ -10,6 +10,7 @@
 // мог нажать «Надиктую сам», передумать и нажать «Выложить» как есть.
 // Вызывается из src/routes/telegram-bot.js.
 import { parseButton, isAdmin, answerButton, tellAdmin, closeDraftMessage, draftCaption, ACTIONS } from './agent-bot.js';
+import { endingFor } from './voice-archive.js';
 import { getDraft, moveDraft, draftWaitingFor, OPEN_STATES } from './shorts-agent.js';
 import { addJob, JOBS } from '../queue.js';
 
@@ -65,11 +66,17 @@ async function onButton(config, pool, queue, query, fetchImpl) {
   }
 
   if (button.action === ACTIONS.voice) {
-    if (!(await moveDraft(pool, draft.shortId, { from: OPEN_STATES, to: 'voice_wait' }))) return closed().then(() => true);
+    // Есть сохранённая концовка — диктовать её заново незачем.
+    const ending = await endingFor(pool, draft.topic);
+    const fields = { script: { ...draft.script, savedEnding: ending?.id ?? null } };
+    if (!(await moveDraft(pool, draft.shortId, { from: OPEN_STATES, to: 'voice_wait', fields }))) return closed().then(() => true);
     await answerButton(config, query.id, '', fetchImpl);
+    const sentences = draft.script.sentences ?? [];
+    const text = (ending ? sentences.slice(0, -1) : sentences).join(' ');
     await tellAdmin(
       config,
-      `🎙 Пришлите голосовое — прочитайте текст ролика своими словами, до минуты:\n\n${(draft.script.sentences ?? []).join(' ')}`,
+      `🎙 Пришлите голосовое — прочитайте текст ролика своими словами, до минуты:\n\n${text}` +
+        (ending ? `\n\nКонцовку не читайте, добавлю сохранённую: «${ending.text}»` : ''),
       fetchImpl
     );
     return true;

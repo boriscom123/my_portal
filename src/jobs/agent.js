@@ -29,15 +29,18 @@ import {
   closeDraftMessage,
   downloadBotFile
 } from '../services/agent-bot.js';
-import { runFfmpeg, probeDuration, ffmpegArgsForCover, ffmpegArgsForWav } from '../lib/ffmpeg.js';
+import { runFfmpeg, probeDuration, ffmpegArgsForCover } from '../lib/ffmpeg.js';
 import { toSrt, splitLongSegments } from '../lib/srt.js';
 import {
   layoutSentences,
   ffmpegArgsForVoice,
+  ffmpegArgsForAuthorVoice,
+  SENTENCE_GAP_MS,
   ffmpegArgsForAgentVideo,
   ffmpegArgsForAuthorFilm,
   wrapHeadline
 } from '../lib/agent-video.js';
+import { archiveRecording, getPhrase } from '../services/voice-archive.js';
 import { mediaPath, registerAsset, forgetAssetByPath, assetById } from '../services/media.js';
 import { getShortById, setShortFile, publishShort } from '../services/shorts.js';
 import { startPublication, markPublicationState } from '../services/publications.js';
@@ -141,15 +144,39 @@ async function synthesizeVoice({ tts, sentences, voice, dir }) {
 }
 
 /** Голос автора: голосовое из Telegram, титры — по тому, что он сказал. */
-async function authorVoice({ config, speech, fileId, dir, fetchImpl }) {
+async function authorVoice({ config, pool, speech, draft, dir, fetchImpl }) {
   if (!speech) throw new Error('распознавание речи не настроено — титры к голосу автора не сделать');
-  const ogg = await downloadBotFile(config, fileId, `${dir}/author.ogg`, fetchImpl);
-  const output = `${dir}/voice.wav`;
-  await runFfmpeg(ffmpegArgsForWav(ogg, output));
+  const ogg = await downloadBotFile(config, draft.authorFileId, `${dir}/author.ogg`, fetchImpl);
+  const spoken = `${dir}/author.wav`;
+  await runFfmpeg(ffmpegArgsForAuthorVoice(ogg, spoken));
   const { segments } = await speech.transcribe(ogg);
   await rm(ogg, { force: true });
   if (!segments.length) throw new Error('в голосовом не распознано ни слова');
-  return { audio: output, segments };
+  // Архив — не повод оставить автора без ролика: запись есть и в Telegram.
+  await archiveRecording(pool, config, {
+    fileId: draft.authorFileId,
+    shortId: draft.shortId,
+    audio: spoken,
+    segments
+  }).catch((error) => console.error('Голос автора не попал в архив:', error.message));
+
+  // Концовку бот пообещал добавить сам, когда просил надиктовать остальное.
+  const ending = draft.script.savedEnding ? await getPhrase(pool, draft.script.savedEnding) : null;
+  if (!ending) return { audio: spoken, segments };
+  const spokenMs = Math.round((await probeDuration(spoken)) * 1000);
+  const output = `${dir}/voice.wav`;
+  await runFfmpeg(
+    ffmpegArgsForVoice({
+      inputs: [spoken, mediaPath(config, ending.path)],
+      durationsMs: [spokenMs, ending.durationMs],
+      output
+    })
+  );
+  const startedMs = spokenMs + SENTENCE_GAP_MS;
+  return {
+    audio: output,
+    segments: [...segments, { startedMs, endedMs: startedMs + ending.durationMs, text: ending.text }]
+  };
 }
 
 /**
@@ -183,7 +210,7 @@ async function agentVideo({ config, pool, speech, tts, draft, dir, output, fetch
   const settings = await loadAgentSettings(pool);
   const { audio, segments } =
     draft.voice === 'author' && draft.authorFileId
-      ? await authorVoice({ config, speech, fileId: draft.authorFileId, dir, fetchImpl })
+      ? await authorVoice({ config, pool, speech, draft, dir, fetchImpl })
       : await synthesizeVoice({ tts, sentences: draft.script.sentences ?? [], voice: settings.voice, dir });
 
   const subtitles = `${dir}/subtitles.srt`;

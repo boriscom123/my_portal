@@ -451,6 +451,36 @@ function initPage() {
       if (confirm('Убрать тему?')) changeTopic(`/${button.dataset.topicRemove}`, { method: 'DELETE' });
     });
   }
+  // Фразы голосом автора.
+  const changeVoice = async (path, options) => {
+    try {
+      if (await request(`/api/admin/voice/${path}`, options)) location.reload();
+    } catch (error) {
+      toast(error.message, true);
+    }
+  };
+  for (const button of document.querySelectorAll('[data-phrase-ending]')) {
+    button.addEventListener('click', () =>
+      changeVoice(`phrases/${button.dataset.phraseEnding}/ending`, {
+        method: 'POST',
+        body: JSON.stringify({ ending: button.value || null })
+      })
+    );
+  }
+  for (const button of document.querySelectorAll('[data-voice-remove]')) {
+    button.addEventListener('click', () => {
+      if (confirm(`${button.textContent.trim()}? Вернуть её будет нельзя.`)) {
+        changeVoice(button.dataset.voiceRemove, { method: 'DELETE' });
+      }
+    });
+  }
+  document.querySelector('[data-phrase-search]')?.addEventListener('input', (event) => {
+    const wanted = event.target.value.trim().toLowerCase();
+    for (const row of document.querySelectorAll('[data-phrase]')) {
+      row.hidden = !row.dataset.phrase.includes(wanted);
+    }
+  });
+
   const topicForm = document.querySelector('[data-topic-form]');
   topicForm?.addEventListener('submit', (event) => {
     event.preventDefault();

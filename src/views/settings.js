@@ -28,6 +28,42 @@ const DRAFT_STATES = {
   failed: 'не собрался'
 };
 
+const ENDING_LABELS = { subscribe: 'концовка: подписка', checklist: 'концовка: чек-лист' };
+
+/** Фразы голосом автора: послушать, отметить концовкой, убрать. */
+function voicePhrases(phrases) {
+  if (!phrases.length) {
+    return `<h3>Мои фразы</h3>
+  <p class="hint">Здесь появятся фразы из ваших голосовых: нажмите под черновиком «Надиктую сам».</p>`;
+  }
+  return `<h3>Мои фразы</h3>
+  <p class="hint">Отметьте удачную концовку — бот будет добавлять её сам в ролики, которые вы диктуете.
+    «Подписка» идёт в новости и ролики про вас, «чек-лист» — в ролики о товаре.</p>
+  <label class="field">Найти фразу
+    <input type="search" data-phrase-search>
+  </label>
+  ${phrases
+    .map(
+      (phrase) => `<details class="agent-topic" data-phrase="${escapeHtml(phrase.text.toLowerCase())}">
+    <summary>${escapeHtml(phrase.text)}
+      <span class="meta">— ${(phrase.durationMs / 1000).toFixed(1).replace('.', ',')} с${phrase.ending ? `, ${ENDING_LABELS[phrase.ending]}` : ''}</span></summary>
+    <audio controls preload="none" src="/api/admin/voice/phrases/${phrase.id}/audio"></audio>
+    <div class="form-row">
+      ${
+        phrase.ending
+          ? `<button class="button" type="button" data-phrase-ending="${phrase.id}" value="">Не концовка</button>`
+          : `<button class="button" type="button" data-phrase-ending="${phrase.id}" value="subscribe">Концовка: подписка</button>
+      <button class="button" type="button" data-phrase-ending="${phrase.id}" value="checklist">Концовка: чек-лист</button>`
+      }
+      <a class="button" href="/api/admin/voice/recordings/${phrase.recordingId}/audio" target="_blank">Вся запись</a>
+      <button class="button" type="button" data-voice-remove="phrases/${phrase.id}">Убрать фразу</button>
+      <button class="button" type="button" data-voice-remove="recordings/${phrase.recordingId}">Убрать всю запись</button>
+    </div>
+  </details>`
+    )
+    .join('')}`;
+}
+
 const TOPIC_KINDS = { about: 'про вас', product: 'про товар' };
 const TOPIC_STATES = { proposed: 'ждёт одобрения', approved: 'в очереди', used: 'ролик уже был' };
 
@@ -75,7 +111,7 @@ function ownTopics(topics, products) {
  * последние черновики. Сами черновики приходят в личку от бота — здесь только
  * обзор, чтобы видеть, что агент жив.
  */
-function agentBlock({ settings, voices, botUsername, hasChat, recent, topics = [], products = [] }) {
+function agentBlock({ settings, voices, botUsername, hasChat, recent, topics = [], products = [], phrases = [] }) {
   return `<details class="card settings-block" data-block="agent" open>
   <summary><h2>Агент роликов</h2></summary>
   <p class="hint">
@@ -133,6 +169,7 @@ function agentBlock({ settings, voices, botUsername, hasChat, recent, topics = [
       : '<p class="hint">Черновиков пока не было.</p>'
   }
   ${ownTopics(topics, products)}
+  ${voicePhrases(phrases)}
 </details>
 
 `;
