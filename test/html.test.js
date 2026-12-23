@@ -716,3 +716,15 @@ test('блок рисования видит только автор, и ток�
   const viewer = settingsPage({ config, user: { displayName: 'Зритель', role: 'user' }, drawing: null });
   assert.ok(!viewer.includes('data-block="drawing"'), 'зрителю показали рисование');
 });
+
+test('в подвале ИНН и ОГРНИП видны и при закрытой витрине, остальных реквизитов нет', () => {
+  const seller = { name: 'ИП Тестовый', inn: '123', ogrnip: '456', phone: '789', address: 'Город' };
+  const page = (shop) => {
+    const html = layout({ config: { ...config, shop }, title: 'Т', description: 'о', body: '' });
+    return html.slice(html.indexOf('<footer>'), html.indexOf('</footer>'));
+  };
+  const footer = page({ open: false, seller });
+  assert.match(footer, /ИНН 123 · ОГРНИП 456/);
+  assert.doesNotMatch(footer, /Тестовый|789|Город|\/offer/);
+  assert.doesNotMatch(page({ open: false, seller: {} }), /ИНН/);
+});

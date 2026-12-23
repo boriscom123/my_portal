@@ -127,6 +127,13 @@ ${
 <footer>
   <span>soloaijourney.online</span>
   <span class="tagline">от идеи до продукта</span>
+  ${
+    // ИНН и ОГРНИП — на каждой странице и до открытия витрины: их ищет проверка
+    // ЮKassa. Остальные реквизиты живут только в оферте.
+    config.shop?.seller?.inn && config.shop.seller.ogrnip
+      ? `<span>ИНН ${escapeHtml(config.shop.seller.inn)} · ОГРНИП ${escapeHtml(config.shop.seller.ogrnip)}</span>`
+      : ''
+  }
   <span class="footer-links">
     ${
       // История переписки с ботом по дням — то, из чего портал вырос. Ссылка
