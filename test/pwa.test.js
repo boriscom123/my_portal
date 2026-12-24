@@ -3,6 +3,8 @@
 // Файл-константа заставил бы править репозиторий при смене адреса.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { RETRY_SCRIPT } from '../src/views/offline.js';
 import { createApp, finalize } from '../src/app.js';
 import { withServer } from './helpers/http.js';
 
@@ -75,4 +77,48 @@ test('worker меняется вместе с клиентскими файла�
   const { body } = await fetchPage('/sw.js');
   assert.match(body, /версия клиента:.*app\.js\?v=[0-9a-f]{8}/);
   assert.match(body, /styles\.css\?v=[0-9a-f]{8}/);
+});
+
+/** Запускает скрипт офлайн-страницы с поддельным браузером; таймеры — вручную. */
+function openOffline(pathname, answers) {
+  const state = { reloads: 0, click: null, timers: [], requests: [] };
+  vm.runInNewContext(RETRY_SCRIPT, {
+    location: { pathname, reload: () => { state.reloads += 1; } },
+    document: {
+      querySelector: () => ({ addEventListener: (name, handler) => { state.click = handler; } })
+    },
+    setTimeout: (handler) => state.timers.push(handler),
+    fetch: async (url, options) => {
+      state.requests.push(`${options.method} ${url}`);
+      const answer = answers.shift();
+      if (!answer) throw new TypeError('Failed to fetch');
+      return answer;
+    }
+  });
+  return state;
+}
+
+test('офлайн-страница сама открывает тот же адрес, когда сеть вернулась', async () => {
+  const page = openOffline('/shop/item', [null, { ok: true }]);
+  await page.timers.shift()();
+  assert.equal(page.reloads, 0, 'сети ещё нет');
+  await page.timers.shift()();
+  assert.equal(page.reloads, 1);
+  // Обычный GET worker отдал бы из кеша, и старый ответ сошёл бы за сеть.
+  assert.deepEqual(page.requests, ['HEAD /healthz', 'HEAD /healthz']);
+});
+
+test('кнопка офлайн-страницы повторяет тот же адрес, а не ведёт на главную', async () => {
+  const page = openOffline('/shop/item', []);
+  let prevented = false;
+  page.click({ preventDefault: () => { prevented = true; } });
+  assert.ok(prevented);
+  assert.equal(page.reloads, 1);
+  const { body } = await fetchPage('/offline');
+  assert.ok(body.includes(RETRY_SCRIPT), 'скрипт встроен в страницу');
+  assert.match(body, /id="offline-retry"/);
+});
+
+test('офлайн-страница по своему адресу не перезагружается по кругу', () => {
+  assert.equal(openOffline('/offline', []).timers.length, 0);
 });
