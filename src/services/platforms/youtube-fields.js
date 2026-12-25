@@ -6,6 +6,7 @@
 // ближе к концу, и уже после выкладки.
 // Вызывается из src/jobs/publish-youtube.js и src/routes/admin.js.
 import { validChapters, chaptersBlock } from '../../lib/chapters.js';
+import { youtubeChannelsBlock } from '../../lib/channels.js';
 
 // Пределы площадки. Проверено по документации 2026-09-08.
 const TITLE_LIMIT = 100;
@@ -105,13 +106,13 @@ export function buildVideoBody({ lesson, publicBaseUrl, privacy, chapters: given
     given ?? validChapters(lesson.chapters, (lesson.durationSeconds ?? 0) * 1000 || Infinity)
   );
 
-  const description = trimWords(
-    [lesson.description ?? '', chapters, `Урок на портале: ${link}`]
-      .filter(Boolean)
-      .join('\n\n')
-      .trim(),
-    DESCRIPTION_LIMIT
-  );
+  // Ссылки и главы — хвост, который не режется: не влезло — короче становится
+  // текст автора. Иначе длинное описание молча съело бы ссылку на урок.
+  const tail = [chapters, `Урок на портале: ${link}`, youtubeChannelsBlock(publicBaseUrl)]
+    .filter(Boolean)
+    .join('\n\n');
+  const text = trimWords(lesson.description, Math.max(0, DESCRIPTION_LIMIT - tail.length - 2));
+  const description = trimWords([text, tail].filter(Boolean).join('\n\n'), DESCRIPTION_LIMIT);
 
   return {
     snippet: {

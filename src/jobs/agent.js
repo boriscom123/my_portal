@@ -50,6 +50,7 @@ import { mediaPath, registerAsset, forgetAssetByPath, assetById } from '../servi
 import { getShortById, setShortFile, publishShort } from '../services/shorts.js';
 import { startPublication, markPublicationState } from '../services/publications.js';
 import { DEFAULT_SETTINGS, toAssColor } from '../lib/settings.js';
+import { youtubeChannelsBlock } from '../lib/channels.js';
 import { addJob, JOBS } from '../queue.js';
 
 // Длина строки титров в вертикальном кадре: шрифт крупный, и строка длиннее
@@ -477,7 +478,12 @@ export function makePublishYoutubeShort(config, pool, platform, { fetchImpl = fe
         body: {
           snippet: {
             title: `${title} #Shorts`,
-            description: [short.description, tags, `${config.publicBaseUrl}/short/${short.slug}`]
+            description: [
+              short.description,
+              tags,
+              `${config.publicBaseUrl}/short/${short.slug}`,
+              youtubeChannelsBlock(config.publicBaseUrl)
+            ]
               .filter(Boolean)
               .join('\n\n')
               .slice(0, 4900),

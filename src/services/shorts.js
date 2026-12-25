@@ -6,6 +6,7 @@
 // только здесь — дальше, на площадках, это просто ролик.
 // Вызывается из src/routes/pages.js, src/routes/admin.js и src/routes/upload.js.
 import { slugify } from '../lib/slug.js';
+import { INSTAGRAM_CHANNELS_NOTE } from '../lib/channels.js';
 
 const DEFAULT_LIMIT = 20;
 const FIELDS = `id, slug, title, description, status, asset_id, cover_url, lesson_id,
@@ -49,6 +50,9 @@ function toShort(row) {
 // длинный хвост из общих тегов ранжируется хуже короткого точного.
 const HASHTAG_LIMIT = 30;
 
+// Предел подписи у Instagram.
+const INSTAGRAM_CAPTION_LIMIT = 2200;
+
 /**
  * Хэштеги в том виде, в каком их примет площадка.
  * Пробел внутри тега Instagram считает его концом, поэтому слова склеиваются;
@@ -75,11 +79,15 @@ export function normalizeHashtags(value) {
  * Подпись ролика в Instagram.
  * Первая строка — заголовок: до «ещё» зритель видит только её, и по её словам
  * площадка решает, кому ролик показать. Хэштеги — отдельной последней строкой,
- * чтобы не рвать текст. 2200 знаков — предел площадки.
+ * чтобы не рвать текст. Перед ними — где ещё найти автора. 2200 знаков — предел
+ * площадки; не влезло — режется описание, а не хвост.
  */
 export function instagramCaption(short) {
   const hashtags = (short.hashtags ?? []).map((tag) => `#${tag}`).join(' ');
-  return [short.title, short.description, hashtags].filter(Boolean).join('\n\n').slice(0, 2200);
+  const tail = [INSTAGRAM_CHANNELS_NOTE, hashtags].filter(Boolean).join('\n\n');
+  const head = [short.title, short.description].filter(Boolean).join('\n\n');
+  const room = Math.max(0, INSTAGRAM_CAPTION_LIMIT - tail.length - 2);
+  return `${head.slice(0, room).trim()}\n\n${tail}`.slice(0, INSTAGRAM_CAPTION_LIMIT);
 }
 
 /**

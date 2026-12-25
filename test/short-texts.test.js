@@ -84,8 +84,14 @@ test('подпись Instagram: крючок, текст и хэштеги от�
     description: 'Как поднять контейнер.',
     hashtags: ['docker', 'devops']
   });
-  assert.equal(caption, 'Докер за минуту\n\nКак поднять контейнер.\n\n#docker #devops');
-  assert.equal(instagramCaption({ title: 'Т', description: '', hashtags: [] }), 'Т');
+  const note = 'Я также в Telegram, MAX и YouTube: ссылки в шапке профиля';
+  assert.equal(caption, `Докер за минуту\n\nКак поднять контейнер.\n\n${note}\n\n#docker #devops`);
+  assert.equal(instagramCaption({ title: 'Т', description: '', hashtags: [] }), `Т\n\n${note}`);
+
+  // Длинное описание не съедает ни строку о каналах, ни хэштеги.
+  const long = instagramCaption({ title: 'Т', description: 'а'.repeat(3000), hashtags: ['docker'] });
+  assert.ok(long.length <= 2200);
+  assert.ok(long.endsWith(`${note}\n\n#docker`));
 });
 
 test('запрос к модели — про Instagram и с расшифровкой', () => {

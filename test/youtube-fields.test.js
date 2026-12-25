@@ -150,8 +150,11 @@ test('главы уходят в описание отдельным блоко�
   assert.match(body.snippet.description, /Про портал/);
   assert.match(body.snippet.description, /^0:00 Что делаем$/m);
   assert.match(body.snippet.description, /^10:00 Первый запуск$/m);
-  // Ссылка на урок остаётся последней: её ищут внизу описания.
-  assert.match(body.snippet.description, /Урок на портале: https:\/\/portal\.example\/lesson\/urok$/);
+  // Ссылка на урок — внизу описания, под главами; ниже неё только каналы автора.
+  assert.match(
+    body.snippet.description,
+    /Первый запуск\n\nУрок на портале: https:\/\/portal\.example\/lesson\/urok\n\nСайт: /
+  );
 });
 
 test('негодные главы в описание не попадают вовсе', () => {

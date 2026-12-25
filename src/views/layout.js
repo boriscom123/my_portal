@@ -5,6 +5,7 @@
 // Вызывается из всех остальных файлов src/views/.
 import { escapeHtml } from '../lib/html.js';
 import { assetUrl } from '../lib/assets.js';
+import { CHANNELS } from '../lib/channels.js';
 import { rocket } from './rocket.js';
 import { breadcrumbsHtml } from './breadcrumbs.js';
 
@@ -134,6 +135,13 @@ ${
       ? `<span>ИНН ${escapeHtml(config.shop.seller.inn)} · ОГРНИП ${escapeHtml(config.shop.seller.ogrnip)}</span>`
       : ''
   }
+  <!-- Каналы автора — своей группой, отдельно от служебных ссылок. -->
+  <span class="footer-links">
+    ${CHANNELS.map(
+      (channel) =>
+        `<a href="${escapeHtml(channel.url)}" rel="noopener" target="_blank">${escapeHtml(channel.name)}</a>`
+    ).join('\n    ')}
+  </span>
   <span class="footer-links">
     ${
       // История переписки с ботом по дням — то, из чего портал вырос. Ссылка
