@@ -20,6 +20,8 @@ function makeConfig(dir, { live = true, seller = SELLER } = {}) {
     SHOP_DIR: dir, YOOKASSA_SHOP_ID: 'shop', YOOKASSA_SECRET_KEY: 'key', YOOKASSA_LIVE: live ? '1' : ''
   });
   config.shop.seller = seller;
+  config.telegram.botToken = 'token';
+  config.adminIdentities = [{ provider: 'tg_widget', externalId: '77' }];
   return config;
 }
 
@@ -27,7 +29,12 @@ function makeConfig(dir, { live = true, seller = SELLER } = {}) {
 function fakeKassa({ testMode = false } = {}) {
   const payments = new Map();
   const requests = [];
+  const messages = [];
   const fetchImpl = async (url, options = {}) => {
+    if (url.includes('/sendMessage')) {
+      messages.push(JSON.parse(options.body).text);
+      return Response.json({ ok: true, result: { message_id: 1 } });
+    }
     if (options.method === 'POST') {
       const body = JSON.parse(options.body);
       requests.push({ body, headers: options.headers });
@@ -40,7 +47,7 @@ function fakeKassa({ testMode = false } = {}) {
     }
     return Response.json(payments.get(decodeURIComponent(url.split('/').pop())));
   };
-  return { payments, requests, fetchImpl };
+  return { payments, requests, messages, fetchImpl };
 }
 
 async function withShop(options, run) {
@@ -162,6 +169,27 @@ test('покупка: доступ открывает только подтве�
     assert.equal((await get(kitPath)).status, 403, 'команда после возврата не работает');
     const { rows } = await pool.query('SELECT status FROM purchases');
     assert.deepEqual(rows.map((r) => r.status), ['refunded']);
+  });
+});
+
+test('об оплате и возврате автор узнаёт сразу', skipWithoutDb, async () => {
+  await withShop({}, async ({ state, buy, notice, buyer, kassa }) => {
+    const wait = async (count) => {
+      for (let i = 0; i < 100 && kassa.messages.length < count; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.equal(kassa.messages.length, count);
+    };
+    await state('guide', 'on_sale');
+    await buy(buyer);
+    kassa.payments.get('pay-1').status = 'succeeded';
+    await notice('pay-1');
+    await wait(1);
+    assert.match(kassa.messages[0], /Покупка: Товар guide/);
+    kassa.payments.get('pay-1').refunded_amount = { value: '990.00', currency: 'RUB' };
+    await notice('pay-1');
+    await wait(2);
+    assert.match(kassa.messages[1], /Возврат: Товар guide/);
   });
 });
 

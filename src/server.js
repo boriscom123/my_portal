@@ -7,6 +7,7 @@ import { createPool } from './db.js';
 import { runMigrations } from './migrate.js';
 import { createApp, finalize } from './app.js';
 import { createQueue } from './queue.js';
+import { announceQuietly } from './services/shop-notices.js';
 import { webhookPath } from './routes/telegram-bot.js';
 
 const config = loadConfig();
@@ -44,3 +45,8 @@ if (config.telegram.botToken && config.publicBaseUrl.startsWith('https://')) {
     })
     .catch((error) => console.error('Бот не подписан на обновления:', error.message));
 }
+
+// Сообщения о покупках, которые не ушли сразу: Telegram молчал или портал
+// перезапускался. Пять минут — чтобы не стучаться в лежащий сервис без конца.
+announceQuietly(pool, config);
+setInterval(() => announceQuietly(pool, config), 5 * 60 * 1000);

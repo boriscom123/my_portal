@@ -16,6 +16,7 @@ import {
   setProductState,
   startPurchase
 } from '../services/shop.js';
+import { announceQuietly } from '../services/shop-notices.js';
 import {
   doneSteps,
   kitCommand,
@@ -92,6 +93,8 @@ export function shopRoutes(config, pool, fetchImpl) {
         { purchaseId: req.query.purchase, slug: product.slug, user },
         fetchImpl
       ).catch(() => 'pending');
+      // Без await: покупатель не ждёт, пока Telegram ответит автору.
+      if (purchase === 'paid') announceQuietly(pool, config, fetchImpl);
     }
     const owned = await hasAccess(pool, product, user);
     // Оплатил — сразу к материалу, без лишнего нажатия.
@@ -170,6 +173,7 @@ export function shopRoutes(config, pool, fetchImpl) {
   router.post('/api/shop/yookassa', async (req, res) => {
     // Ошибка уходит наверх и даёт 500: тогда ЮKassa повторит уведомление.
     await handleNotification(pool, config, req.body, fetchImpl);
+    announceQuietly(pool, config, fetchImpl);
     res.json({ ok: true });
   });
 
