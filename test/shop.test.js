@@ -52,10 +52,10 @@ function fakeKassa({ testMode = false } = {}) {
 
 async function withShop(options, run) {
   const dir = await mkdtemp(path.join(tmpdir(), 'shop-'));
-  const put = async (slug, price) => {
+  const put = async (slug, price, files = [{ name: 'kit.txt', title: 'Комплект' }]) => {
     await mkdir(path.join(dir, slug, 'files'), { recursive: true });
     await writeFile(path.join(dir, slug, 'product.json'), JSON.stringify({
-      title: `Товар ${slug}`, summary: 'О чём', price, files: [{ name: 'kit.txt', title: 'Комплект' }]
+      title: `Товар ${slug}`, summary: 'О чём', price, files
     }));
     await writeFile(path.join(dir, slug, 'content.html'), 
       '<p>СЕКРЕТНЫЙ ТЕКСТ</p><h2>Шаг 1. Начало</h2><!--kit--><h2>Шаг 2. Середина</h2><h2>Конец</h2>');
@@ -63,6 +63,7 @@ async function withShop(options, run) {
   };
   await put('guide', 990);
   await put('checklist', 0);
+  await put('plain', 390, []);
   try {
     await withTestDb(async (pool) => {
       const kassa = fakeKassa(options);
@@ -216,6 +217,15 @@ test('тестовые ключи и пустые реквизиты прода�
   });
   await withShop({ seller: {} }, async ({ state }) => {
     assert.equal((await state('guide', 'soon')).status, 409);
+  });
+});
+
+test('товару без комплекта не обещаем установку на сервер', skipWithoutDb, async () => {
+  await withShop({}, async ({ state, get }) => {
+    await state('guide', 'on_sale');
+    await state('plain', 'on_sale');
+    assert.match(await (await get('/shop/guide')).text(), /комплект ставится на ваш сервер/);
+    assert.doesNotMatch(await (await get('/shop/plain')).text(), /комплект/i);
   });
 });
 
